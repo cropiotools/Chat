@@ -1,0 +1,1137 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Untitled</title>
+<style>
+/* ==========================================================================
+   Foundations — private two-person messenger
+   Design tokens + shared primitives. Single source of truth.
+
+   Every screen embeds this file's contents inline in a <style> block
+   (no external CSS), so each screen previews standalone.
+   Theme: light tokens on :root; dark tokens on [data-theme="dark"].
+   If no data-theme attribute is set, prefers-color-scheme decides.
+   A nested element with data-theme can pin a theme to a subtree.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Design tokens
+   -------------------------------------------------------------------------- */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Palette — light */
+  --page: #EEF1F4;
+  --surface: #FFFFFF;
+  --surface-2: #F4F6F8;
+  --text: #14202B;
+  --muted: #5B6B7A;
+  --border: #DBE2E8;
+  --border-strong: #7A8896;  /* derived neutral: form-control boundaries and switch-off track, 3:1+ on surfaces */
+  --accent: #0F7B8A;
+  --accent-tint: #DFF1F3;
+  --bubble-me: #17475F;
+  --success: #1F8F5F;
+  --warning: #A8680F;
+  --danger: #C2410C;
+
+  /* Functional pairings — foreground values drawn from the palette above,
+     chosen so text on accent / bubble / danger fills passes contrast. */
+  --on-accent: #FFFFFF;      /* == --surface in light */
+  --on-bubble-me: #FFFFFF;   /* == --surface in light */
+  --on-danger: #FFFFFF;      /* == --surface in light */
+  --backdrop: rgba(13, 19, 25, 0.44);
+
+  /* Type */
+  --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-15: 15px; /* base */
+  --fs-17: 17px;
+  --fs-22: 22px;
+  --fs-34: 34px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Radius */
+  --r-control: 12px;
+  --r-card: 16px;
+  --r-bubble: 18px;
+  --r-tail: 5px;   /* corner at the sender's side of a bubble */
+
+  /* Spacing — 4px grid */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+
+  /* Layout */
+  --sidebar-w: 292px;
+  --tabbar-h: 64px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Palette — dark */
+  --page: #0D1319;
+  --surface: #16202A;
+  --surface-2: #1C2833;
+  --text: #E8EEF3;
+  --muted: #93A4B3;
+  --border: #2A3846;
+  --border-strong: #647A8D;
+  --accent: #3FB7C8;
+  --accent-tint: #12343B;
+  --bubble-me: #1D5A78;
+  --success: #4CC58F;
+  --warning: #E0A24A;
+  --danger: #F0865A;
+
+  --on-accent: #0D1319;      /* == --page in dark */
+  --on-bubble-me: #E8EEF3;   /* == --text in dark */
+  --on-danger: #0D1319;      /* == --page in dark */
+  --backdrop: rgba(4, 8, 12, 0.62);
+}
+
+/* Follow the OS unless a theme is pinned on <html>. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0D1319;
+    --surface: #16202A;
+    --surface-2: #1C2833;
+    --text: #E8EEF3;
+    --muted: #93A4B3;
+    --border: #2A3846;
+    --border-strong: #647A8D;
+    --accent: #3FB7C8;
+    --accent-tint: #12343B;
+    --bubble-me: #1D5A78;
+    --success: #4CC58F;
+    --warning: #E0A24A;
+    --danger: #F0865A;
+    --on-accent: #0D1319;
+    --on-bubble-me: #E8EEF3;
+    --on-danger: #0D1319;
+    --backdrop: rgba(4, 8, 12, 0.62);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. Base
+   -------------------------------------------------------------------------- */
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html { height: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--font-stack);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, p, figure, blockquote, dl, dd { margin: 0; }
+
+h1 { font-size: var(--fs-34); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
+h2 { font-size: var(--fs-22); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+h3 { font-size: var(--fs-17); font-weight: 600; line-height: 1.4; }
+h4 { font-size: var(--fs-15); font-weight: 600; line-height: 1.4; }
+
+p + p { margin-top: var(--s-3); }
+
+ul, ol { margin: 0; padding: 0; list-style: none; }
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+b, strong { font-weight: 600; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+textarea { resize: none; }
+img, svg { display: inline-block; vertical-align: middle; }
+
+::placeholder { color: var(--muted); opacity: 1; }
+
+/* Calm scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+
+::selection { background: var(--accent-tint); }
+
+/* --------------------------------------------------------------------------
+   3. Focus & accessibility
+   -------------------------------------------------------------------------- */
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+:focus:not(:focus-visible) { outline: none; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --------------------------------------------------------------------------
+   4. Typography utilities (scale 12 / 13 / 15 / 17 / 22 / 34, weights 400/600)
+   -------------------------------------------------------------------------- */
+.fs-12 { font-size: var(--fs-12); }
+.fs-13 { font-size: var(--fs-13); }
+.fs-15 { font-size: var(--fs-15); }
+.fs-17 { font-size: var(--fs-17); }
+.fs-22 { font-size: var(--fs-22); }
+.fs-34 { font-size: var(--fs-34); }
+
+.muted { color: var(--muted); }
+.w600  { font-weight: 600; }
+.tnum  { font-variant-numeric: tabular-nums; }
+
+/* --------------------------------------------------------------------------
+   5. Icons — outline, 1.8px stroke, 20px, currentColor.
+   Pair with the inline <symbol> sprite (see README).
+   -------------------------------------------------------------------------- */
+.icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* --------------------------------------------------------------------------
+   6. Buttons — min-height 44px, radius 12, weight 600, sentence case
+   -------------------------------------------------------------------------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-height: 44px;
+  padding: 0 var(--s-4);
+  border-radius: var(--r-control);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+  font-size: var(--fs-15);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--surface-2);
+  background: color-mix(in srgb, var(--surface-2) 90%, var(--text));
+}
+.btn:active { transform: translateY(0.5px); }
+
+.btn--primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.btn--primary:hover {
+  background: var(--accent);
+  background: color-mix(in srgb, var(--accent) 90%, var(--text));
+}
+
+.btn--outline { background: transparent; }
+.btn--outline:hover { background: var(--surface-2); }
+
+.btn--quiet { background: transparent; border-color: transparent; color: var(--muted); }
+.btn--quiet:hover { background: var(--surface-2); color: var(--text); }
+
+.btn--danger { background: transparent; border-color: transparent; color: var(--danger); }
+.btn--danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+
+.btn--danger-solid { background: var(--danger); border-color: transparent; color: var(--on-danger); }
+.btn--danger-solid:hover {
+  background: var(--danger);
+  background: color-mix(in srgb, var(--danger) 90%, var(--text));
+}
+
+.btn--block { width: 100%; }
+.btn[disabled],
+.btn--disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--r-control);
+  color: var(--muted);
+  cursor: pointer;
+}
+.icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.icon-btn--primary { background: var(--accent); color: var(--on-accent); }
+.icon-btn--primary:hover {
+  background: var(--accent);
+  background: color-mix(in srgb, var(--accent) 90%, var(--text));
+  color: var(--on-accent);
+}
+
+/* Switch — state is signalled by thumb position as well as colour */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 44px;
+  cursor: pointer;
+  position: relative;
+}
+.switch__input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch__input:focus-visible + .switch__track {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.switch__track {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex: none;
+  border-radius: 13px;
+  background: var(--border-strong);
+  transition: background 120ms ease;
+}
+.switch__thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  transition: transform 120ms ease;
+}
+.switch__input:checked + .switch__track { background: var(--accent); }
+.switch__input:checked + .switch__track .switch__thumb {
+  transform: translateX(18px);
+  background: var(--on-accent);
+  border-color: transparent;
+}
+
+/* --------------------------------------------------------------------------
+   7. Fields — label always visible, min-height 44px, radius 12
+   -------------------------------------------------------------------------- */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > label { font-size: var(--fs-13); font-weight: 600; }
+
+.input,
+.textarea,
+.select {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+  color: var(--text);
+  width: 100%;
+}
+.textarea { min-height: 96px; line-height: 1.5; }
+
+.hint { font-size: var(--fs-12); color: var(--muted); }
+.error-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-12);
+  color: var(--danger);
+}
+
+/* --------------------------------------------------------------------------
+   8. Badges & status — icon + word carry meaning, never colour alone
+   -------------------------------------------------------------------------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.badge--ok .icon     { color: var(--success); }
+.badge--warn .icon   { color: var(--warning); }
+.badge--danger .icon { color: var(--danger); }
+.badge--accent { background: var(--accent-tint); border-color: transparent; }
+.badge--accent .icon { color: var(--accent); }
+
+/* Callout — calm wording, icon + word convey the state */
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface-2);
+  font-size: var(--fs-13);
+}
+.note .icon { margin-top: 1px; }
+.note--ok .icon     { color: var(--success); }
+.note--warn .icon   { color: var(--warning); }
+.note--danger .icon { color: var(--danger); }
+
+/* --------------------------------------------------------------------------
+   9. App shell — desktop sidebar / mobile tab bar
+   -------------------------------------------------------------------------- */
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  padding: var(--s-5);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.sidebar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-17);
+  font-weight: 600;
+}
+.brandmark {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-control);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-1) 0;
+}
+.avatar {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-control);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.profile__name { font-weight: 600; line-height: 1.3; }
+.profile__role { font-size: var(--fs-12); color: var(--muted); }
+
+.nav { display: flex; flex-direction: column; gap: var(--s-1); }
+.nav__link {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 44px;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-control);
+  color: var(--text);
+}
+.nav__link:hover { background: var(--surface-2); text-decoration: none; }
+.nav__link[aria-current="page"] { background: var(--accent-tint); font-weight: 600; }
+.nav__link[aria-current="page"] .icon { color: var(--accent); }
+.nav__link .icon { color: var(--muted); }
+.nav__link[aria-current="page"] .icon,
+.nav__link:hover .icon { color: var(--accent); }
+
+.sidebar__spacer { margin-top: auto; }
+.sidebar__footer { display: flex; flex-direction: column; gap: var(--s-3); }
+
+.timer {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 36px;
+  padding: var(--s-1) var(--s-3);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+.timer .icon { color: var(--muted); }
+.timer--warn .icon { color: var(--warning); }
+
+.tabbar { display: none; }
+
+@media (max-width: 900px) {
+  .shell { display: block; }
+  .sidebar { display: none; }
+
+  .tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+  .tabbar__link {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 44px;
+    font-size: var(--fs-12);
+    color: var(--muted);
+  }
+  .tabbar__link:hover { text-decoration: none; }
+  .tabbar__link[aria-current="page"] { color: var(--text); font-weight: 600; }
+  .tabbar__link[aria-current="page"] .icon { color: var(--accent); }
+  .tabbar__link[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    width: 24px;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--accent);
+  }
+
+  .main { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
+  .chat-frame { height: calc(100dvh - var(--tabbar-h) - env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Range helpers */
+@media (min-width: 901px) { .only-mobile { display: none !important; } }
+@media (max-width: 900px) { .only-desktop { display: none !important; } }
+
+/* --------------------------------------------------------------------------
+   10. Top bar & page content
+   -------------------------------------------------------------------------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 64px;
+  padding: var(--s-2) var(--s-6);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.topbar__meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.topbar__name { font-size: var(--fs-17); font-weight: 600; line-height: 1.3; }
+.topbar__end { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+
+.page {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: var(--s-8) var(--s-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.page__header { display: flex; flex-direction: column; gap: var(--s-1); }
+.eyebrow { font-size: var(--fs-12); font-weight: 600; color: var(--muted); }
+
+/* --------------------------------------------------------------------------
+   11. Cards & list rows
+   -------------------------------------------------------------------------- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  padding: var(--s-5);
+}
+.card--flush { padding: 0; overflow: hidden; }
+.card--stack { display: flex; flex-direction: column; gap: var(--s-4); }
+
+.list { display: flex; flex-direction: column; }
+.list__row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  min-height: 56px;
+}
+.list__row + .list__row { border-top: 1px solid var(--border); }
+
+/* --------------------------------------------------------------------------
+   12. Chat
+   -------------------------------------------------------------------------- */
+.chat-frame {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.day-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin: var(--s-3) 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.day-divider::before,
+.day-divider::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+
+.msg {
+  max-width: min(60ch, 72%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.msg--them { align-self: flex-start; align-items: flex-start; }
+.msg--me   { align-self: flex-end;   align-items: flex-end; }
+
+.msg__meta {
+  padding: 0 var(--s-2);
+  font-size: var(--fs-12);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bubbles — radius 18, 5px corner at the sender's side (top corner) */
+.bubble {
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-bubble);
+  overflow-wrap: anywhere;
+}
+.msg--them .bubble { border-top-left-radius: var(--r-tail); }
+.msg--me .bubble {
+  background: var(--bubble-me);
+  border-color: transparent;
+  color: var(--on-bubble-me);
+  border-top-right-radius: var(--r-tail);
+}
+
+/* Discreet mode — text stays blurred until tapped (focus reveal) */
+.veil {
+  filter: blur(7px);
+  cursor: pointer;
+  transition: filter 120ms ease;
+}
+.veil:focus,
+.veil:active,
+.veil.is-revealed { filter: none; } /* JS adds .is-revealed for 8 seconds after a tap */
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-6);
+  padding-bottom: calc(var(--s-3) + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.composer__input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 132px;
+  padding: 11px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+  color: var(--text);
+  line-height: 1.5;
+}
+.composer__note { padding: 0 var(--s-6) var(--s-3); }
+
+/* --------------------------------------------------------------------------
+   13. Data table → stacked cards at 900px and below
+   -------------------------------------------------------------------------- */
+.table { width: 100%; border-collapse: collapse; }
+.table th {
+  text-align: left;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--border);
+}
+.table td {
+  padding: var(--s-3);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.table tr:last-child td { border-bottom: 0; }
+
+@media (max-width: 900px) {
+  .table thead {
+    display: none;
+  }
+  .table,
+  .table tbody,
+  .table tr,
+  .table td { display: block; }
+  .table tr {
+    margin: 0 0 var(--s-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    overflow: hidden;
+  }
+  .table tr:last-child { margin-bottom: 0; }
+  .table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--s-4);
+    padding: 10px 16px;
+  }
+  .table td + td { border-top: 1px solid var(--border); }
+  .table td::before {
+    content: attr(data-th);
+    flex: none;
+    font-size: var(--fs-12);
+    font-weight: 600;
+    color: var(--muted);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   14. Dialog → bottom sheet at 900px and below
+   -------------------------------------------------------------------------- */
+.dialog {
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--s-6);
+  width: min(460px, calc(100% - 48px));
+  max-height: min(86dvh, 100%);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.dialog::backdrop { background: var(--backdrop); }
+.dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .dialog {
+    position: fixed;
+    inset: auto 0 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    border-radius: var(--r-card) var(--r-card) 0 0;
+    border-bottom: 0;
+    padding-bottom: calc(var(--s-6) + env(safe-area-inset-bottom, 0px));
+  }
+  .dialog::before {
+    content: "";
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+    margin: 0 auto var(--s-2);
+  }
+  .dialog__actions { flex-direction: column-reverse; }
+  .dialog__actions .btn { width: 100%; }
+}
+
+/* --------------------------------------------------------------------------
+   15. Layout utilities
+   -------------------------------------------------------------------------- */
+.stack { display: flex; flex-direction: column; gap: var(--s-4); }
+.stack--tight { gap: var(--s-2); }
+.row { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.row--between { justify-content: space-between; }
+.row--end { justify-content: flex-end; }
+.grow { flex: 1; min-width: 0; }
+.center { display: grid; place-items: center; }
+
+/* --------------------------------------------------------------------------
+   15b. Primitives needed by later screens (codes, loading, wizard steps)
+   -------------------------------------------------------------------------- */
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.code-box {
+  font-family: var(--font-mono);
+  font-size: var(--fs-13);
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-control);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.spinner {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: spin 800ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.steps { display: flex; gap: var(--s-2); }
+.steps__bar { height: 4px; flex: 1; border-radius: 2px; background: var(--border); }
+.steps__bar--done,
+.steps__bar[aria-current="step"] { background: var(--accent); }
+
+/* --------------------------------------------------------------------------
+   16. Motion
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+</style>
+<style>
+.auth:has(#t-join:checked) .joinsub--def { display: flex; }
+.join:has(#t-join:checked):has(#j-def:checked) .joinsub--def,
+.join:has(#t-join:checked):has(#j-tok:checked) .joinsub--tok,
+.join:has(#t-join:checked):has(#j-name:checked) .joinsub--name,
+.join:has(#t-join:checked):has(#j-ok:checked) .joinsub--ok { display: flex; }
+.variant { display: flex; flex-direction: column; gap: 12px; }
+.variant-stack { display: flex; flex-direction: column; gap: 32px; padding: 32px 24px 48px; background: var(--page); border-top: 1px solid var(--border); }
+.verify-page .sheet-slot { margin-bottom: 8px; }
+.pkicon { width: 44px; height: 44px; flex: none; border-radius: 50%; background: var(--accent-tint); color: var(--accent); display: grid; place-items: center; }
+/* ==========================================================================
+   Screens shared CSS — RECONSTRUCTED during review.
+   The upload used these classes but contained no stylesheet for them.
+   Built only from design-system tokens (no new colours).
+   ========================================================================== */
+
+/* review scaffold: state pickers (remove from production) */
+.states { border: 0; padding: 0; margin: 0; min-width: 0; }
+.states__picker { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.chip { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 var(--s-4); border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); color: var(--text); font-size: var(--fs-13); font-weight: 600; cursor: pointer; }
+.chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.chip:has(input:checked) { background: var(--accent-tint); border-color: var(--accent); }
+.chip:has(input:checked)::before { content: "\2713"; color: var(--accent); }
+.chip:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* forms */
+.hintrow { display: flex; justify-content: space-between; gap: var(--s-3); }
+.input--danger { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.check { position: relative; display: flex; align-items: center; gap: var(--s-3); min-height: 44px; cursor: pointer; }
+.check input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.check__box { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border: 2px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: transparent; }
+.check__box .icon { width: 16px; height: 16px; }
+.check input:checked + .check__box { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.check input:focus-visible + .check__box { outline: 3px solid var(--accent); outline-offset: 2px; }
+.kbd { font-family: var(--font-mono); font-size: var(--fs-12); padding: 1px 6px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--surface); }
+.prog { display: flex; gap: 6px; }
+.prog i { flex: 1; height: 4px; border-radius: 2px; background: var(--border-strong); opacity: .5; }
+.prog i.on { background: var(--accent); opacity: 1; }
+.btn-finish { opacity: .45; pointer-events: none; }
+
+/* steps (S04) */
+.steps { align-items: flex-start; justify-content: center; }
+.step { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 76px; text-align: center; }
+.step__dot { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--muted); }
+.step--done .step__dot { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.step--now .step__dot { background: var(--accent-tint); border-color: var(--accent); color: var(--accent); }
+.step__label { font-size: var(--fs-12); color: var(--muted); }
+.step--done .step__label, .step--now .step__label { color: var(--text); font-weight: 600; }
+.steps__line { flex: 1; min-width: 16px; height: 2px; margin-top: 16px; background: var(--border-strong); }
+
+/* codes and keys */
+.codegrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2); }
+.codegrid li { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-control); padding: 10px 0; text-align: center; }
+.codegrid code { font-family: var(--font-mono); font-size: var(--fs-15); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.wordgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2); }
+.wordgrid li { min-width: 0; display: flex; align-items: baseline; gap: 6px; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-control); font-family: var(--font-mono); font-size: var(--fs-13); }
+.wordgrid .n { min-width: 1.5em; text-align: right; font-size: var(--fs-12); color: var(--muted); }
+@media (max-width: 480px) { .wordgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .codegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* chat */
+.avatar--alt { background: var(--bubble-me); color: var(--on-bubble-me); }
+.avatar--muted { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+.msg__sender { padding: 0 var(--s-2); font-size: var(--fs-12); font-weight: 600; color: var(--muted); }
+.bubble--file { display: flex; align-items: center; gap: var(--s-3); min-width: 220px; }
+.fileicon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: var(--r-control); background: var(--accent-tint); color: var(--accent); }
+.fileinfo { display: flex; flex-direction: column; min-width: 0; }
+.filename { font-weight: 600; overflow-wrap: anywhere; }
+.filesize { font-size: var(--fs-12); color: var(--muted); }
+.me .filesize { color: inherit; }
+.typing { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-2); font-size: var(--fs-12); color: var(--muted); }
+.typing__dots { display: inline-flex; gap: 3px; }
+.typing__dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: blink 1s ease-in-out infinite; }
+.typing__dots i:nth-child(2) { animation-delay: .15s; } .typing__dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+.composer--stack { flex-direction: column; align-items: stretch; gap: var(--s-2); }
+.composer__row { display: flex; align-items: flex-end; gap: var(--s-2); }
+.attach { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3); background: var(--accent-tint); border-radius: var(--r-control); font-size: var(--fs-13); }
+.attach .icon { color: var(--accent); }
+.attach__name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach__size { color: var(--text); }
+.attach__remove { margin-left: auto; color: var(--text); }
+.empty { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); margin: auto; padding: var(--s-10) var(--s-6); text-align: center; color: var(--muted); }
+.empty__icon { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); color: var(--muted); }
+.empty__title { font-weight: 600; color: var(--text); }
+
+/* cards, notes, tags, banners, settings rows */
+.card__head { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-3); }
+.note--accent { background: var(--accent-tint); border-color: transparent; }
+.note--accent .icon { color: var(--accent); }
+.tag { display: inline-flex; margin-left: var(--s-2); padding: 1px 8px; border-radius: var(--r-control); background: var(--accent-tint); font-size: var(--fs-12); font-weight: 600; color: var(--text); }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-3) var(--s-4); background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: var(--fs-13); }
+.banner .icon { flex: none; }
+.banner__body { display: flex; flex-direction: column; flex: 1; min-width: 200px; }
+.banner__title { font-weight: 600; }
+.banner__sub { color: var(--muted); }
+.banner--muted .icon { color: var(--muted); }
+.banner--warn { box-shadow: inset 3px 0 0 var(--warning); }
+.banner--warn .icon { color: var(--warning); }
+.banner--accent { background: var(--accent-tint); }
+.banner--accent .icon { color: var(--accent); }
+.banner--accent .banner__sub { color: var(--text); }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
+.setting-row + .setting-row { padding-top: var(--s-3); border-top: 1px solid var(--border); }
+.setting-row__text { display: flex; flex-direction: column; min-width: 0; }
+.setting-row__title { font-weight: 600; }
+.setting-row__desc { font-size: var(--fs-13); color: var(--muted); }
+.statusrow { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); min-height: 44px; }
+.statusrow + .statusrow { border-top: 1px solid var(--border); }
+.statusrow__label { color: var(--muted); }
+.statusrow__value { font-weight: 600; }
+.rpane { display: none; flex-direction: column; gap: var(--s-4); }
+.restore:has(#r-def:checked) .rpane--def, .restore:has(#r-check:checked) .rpane--check,
+.restore:has(#r-wrong:checked) .rpane--wrong, .restore:has(#r-done:checked) .rpane--done { display: flex; }
+.banner .btn .icon { color: inherit; }   /* icons inside banner buttons must follow the button colour */
+/* demo dialogs and bottom sheets sit in the page flow so each state can be reviewed side by side */
+.sheet-slot .dialog, .s10-sheet .dialog, .s12-sheet .dialog { position: static !important; inset: auto !important; transform: none !important; margin: 0 !important; width: 100%; max-width: 460px; }
+
+</style>
+<style>
+
+.s16-page { max-width: 640px; }
+.s16-page .card--stack { gap: 12px; }
+.s16-page h2 { font-size: var(--fs-17); }
+.s16-btns { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; }
+.restore textarea { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; min-height: 110px; }
+
+.bubble .veil{display:block;margin:-10px -14px;padding:10px 14px;min-height:44px}
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-chat" viewBox="0 0 20 20"><path d="M3.1 6.4A2.9 2.9 0 0 1 6 3.5H14A2.9 2.9 0 0 1 16.9 6.4V12.1A2.9 2.9 0 0 1 14 15H9.6L6.3 17.1V15H6A2.9 2.9 0 0 1 3.1 12.1Z"/></symbol>
+  <symbol id="i-devices" viewBox="0 0 20 20"><path d="M2.6 13.4V5.9C2.6 4.8 3.5 3.9 4.6 3.9H10.5C11.6 3.9 12.5 4.8 12.5 5.9V13.4"/><path d="M1.3 13.4H13.2"/><rect x="14.3" y="7.5" width="4.4" height="8.9" rx="1.6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 20 20"><path d="M3 6.2H7.7M12.7 6.2H17M3 13.8H10.5M15.6 13.8H17"/><circle cx="10.1" cy="6.2" r="2.3"/><circle cx="13.1" cy="13.8" r="2.3"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.4L15.7 4.5V9.3C15.7 13 13.4 15.9 10 17.6C6.6 15.9 4.3 13 4.3 9.3V4.5L10 2.4Z"/><path d="M7.3 9.8L9.2 11.7L12.7 8"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 20 20"><rect x="4.4" y="8.6" width="11.2" height="8.2" rx="2.2"/><path d="M7.1 8.6V6.3C7.1 4.7 8.4 3.4 10 3.4C11.6 3.4 12.9 4.7 12.9 6.3V8.6"/><path d="M10 11.9V13.8"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.3"/><path d="M10 5.7V10L12.7 11.7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="M4.4 10.7L7.9 14.2L15.6 5.8"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 20 20"><path d="M10 3.2L18.2 16.6H1.8L10 3.2Z"/><path d="M10 8.1V11.5"/><path d="M10 14.1V14.2"/></symbol>
+  <symbol id="i-send" viewBox="0 0 20 20"><path d="M17.3 2.7L2.9 9.1L8.8 11.2L17.3 2.7Z"/><path d="M8.8 11.2L10.9 17.1L17.3 2.7"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 20 20"><path d="M2.6 10C4.5 6.7 7 5 10 5C13 5 15.5 6.7 17.4 10C15.5 13.3 13 15 10 15C7 15 4.5 13.3 2.6 10Z"/><circle cx="10" cy="10" r="2.4"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 20 20"><path d="M2.6 10C4.5 6.7 7 5 10 5C13 5 15.5 6.7 17.4 10C15.5 13.3 13 15 10 15C7 15 4.5 13.3 2.6 10Z"/><circle cx="10" cy="10" r="2.4"/><path d="M3.7 16.3L16.3 3.7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.3V15.7M4.3 10H15.7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 20 20"><path d="M5.3 5.3L14.7 14.7M14.7 5.3L5.3 14.7"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 20 20"><path d="M7.7 4.7L13 10L7.7 15.3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9.1" cy="9.1" r="5.5"/><path d="M13 13L17 17"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 20 20"><path d="M3.7 5.7H16.3"/><path d="M7.9 5.7V4.6C7.9 3.9 8.4 3.4 9.1 3.4H10.9C11.6 3.4 12.1 3.9 12.1 4.6V5.7"/><path d="M5.7 5.7L6.4 15.5C6.5 16.4 7.2 17.1 8.1 17.1H11.9C12.8 17.1 13.5 16.4 13.6 15.5L14.3 5.7"/><path d="M8.4 9V13.6M11.6 9V13.6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 20 20"><path d="M12.3 7.1V6.2C12.3 5.1 11.4 4.2 10.3 4.2H6.2C5.1 4.2 4.2 5.1 4.2 6.2V10.3C4.2 11.4 5.1 12.3 6.2 12.3H7.1"/><rect x="7.1" y="7.1" width="8.7" height="8.7" rx="2"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 20 20"><rect x="7.5" y="2.7" width="5" height="8.7" rx="2.5"/><path d="M5 9.3C5 12 7.2 14.2 10 14.2C12.8 14.2 15 12 15 9.3"/><path d="M10 14.2V17"/></symbol>
+  <symbol id="i-info" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.3"/><path d="M10 9.1V13.9"/><path d="M10 6.2V6.3"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 20 20"><path d="M16.3 12.1C15 13 13.4 13.5 11.7 13.5C7.4 13.5 4 10.1 4 5.8C4 5.1 4.1 4.4 4.3 3.7C3 5.4 2.2 7.6 2.2 10C2.2 15 6.2 19 11.2 19C16.2 19 20.2 15 20.2 10" transform="translate(-1.2 -0.5)"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.4V4.3M10 15.7V17.6M2.4 10H4.3M15.7 10H17.6M4.7 4.7L6 6M14 14L15.3 15.3M15.3 4.7L14 6M6 14L4.7 15.3"/></symbol>
+
+  <symbol id="i-clip" viewBox="0 0 20 20"><path d="M16.2 9.4 9.9 15.7a3.6 3.6 0 0 1-5.1-5.1l6.6-6.6a2.4 2.4 0 0 1 3.4 3.4L8.4 13.9a1.2 1.2 0 0 1-1.7-1.7l5.9-5.9"/></symbol>
+  <symbol id="i-download" viewBox="0 0 20 20"><path d="M10 3.5v9"/><path d="M6.4 9.2 10 12.8l3.6-3.6"/><path d="M3.8 15.8h12.4"/></symbol>
+  <symbol id="i-file" viewBox="0 0 20 20"><path d="M5.2 2.8h6.2l3.4 3.4v10.2a.9.9 0 0 1-.9.9H5.2a.9.9 0 0 1-.9-.9V3.7a.9.9 0 0 1 .9-.9Z"/><path d="M11.2 2.9v3.6h3.5"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 20 20"><path d="M5.4 3.4h2.3l1.2 3.2-1.5 1a8.4 8.4 0 0 0 4 4l1-1.5 3.2 1.2v2.3a1.5 1.5 0 0 1-1.6 1.5A11.9 11.9 0 0 1 3.9 5a1.5 1.5 0 0 1 1.5-1.6Z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 20 20"><rect x="2.4" y="5.2" width="9.8" height="9.6" rx="2"/><path d="m12.2 8.4 5.2-2.6v8.4l-5.2-2.6"/></symbol>
+  <symbol id="i-video-off" viewBox="0 0 20 20"><path d="M12.2 12.6a2 2 0 0 1-2 2H4.4a2 2 0 0 1-2-2V7.4a2 2 0 0 1 2-2h4.2"/><path d="m12.2 8.4 5.2-2.6v8.4l-2.4-1.2"/><path d="M3.2 3.4l13.6 13.2"/></symbol>
+  <symbol id="i-wifi-off" viewBox="0 0 20 20"><path d="M2.6 8.1a11.3 11.3 0 0 1 4.2-2.3"/><path d="M17.4 8.1a11.3 11.3 0 0 0-5.4-2.9"/><path d="M5.4 11a7 7 0 0 1 2.5-1.5"/><path d="M14.6 11a7 7 0 0 0-3.2-1.6"/><path d="M8.3 13.9a3 3 0 0 1 3.4 0"/><path d="M10 16.4h.01"/><path d="M3.2 3.4l13.6 13.2"/></symbol>
+</svg><div class="shell"><aside class="sidebar" aria-label="Main"><div class="sidebar__brand"><span class="brandmark"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span><span>Duet</span></div>
+<div class="profile"><span class="avatar" aria-hidden="true">A</span><div><div class="profile__name">Aditi</div><div class="profile__role">Owner</div></div></div>
+<nav class="nav" aria-label="Sections"><a class="nav__link" href="s06-chat-dark.html"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Chat</a><a class="nav__link" href="s10-devices-dark.html"><svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg>Devices</a><a class="nav__link" href="s12-accounts-dark.html"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Owner</a><a class="nav__link" href="s15-settings-dark.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a></nav><div class="sidebar__spacer"></div>
+<div class="sidebar__footer"><p class="timer"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Session ends in <b class="tnum">23:41</b></span></p><button class="btn btn--outline btn--block" type="button"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Lock now</button></div></aside><div class="main">
+<div class="page s16-page">
+  <header class="page__header">
+    <h1 class="fs-22">Recovery and backup</h1>
+    <p class="muted fs-13">The key is the only way back if every device is lost.</p>
+  </header>
+
+  <section class="card card--stack" aria-labelledby="s16t1">
+    <h2 id="s16t1">Status</h2>
+    <div class="statusrow">
+      <span class="statusrow__label">Recovery key</span>
+      <span class="badge badge--ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Set</span>
+    </div>
+    <div class="statusrow">
+      <span class="statusrow__label">Last backup</span>
+      <span class="statusrow__value">Never</span>
+    </div>
+    <div class="statusrow">
+      <span class="statusrow__label">Backup size</span>
+      <span class="statusrow__value">—</span>
+    </div>
+    <div class="s16-btns">
+      <button class="btn btn--outline" type="button"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Create a new recovery key</button>
+      <button class="btn btn--primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Turn on encrypted backup</button>
+    </div>
+    <p class="hint">A new key replaces the old one. The old words stop working.</p>
+    <p class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Keep your recovery key on paper, away from this device. Without a recovery key, history cannot be restored if all devices are lost.</span></p>
+  </section>
+
+  <section class="variant">
+    <p class="eyebrow">State · Recovery key not set</p>
+    <section class="card card--stack" aria-label="Recovery key not set">
+      <div class="statusrow">
+        <span class="statusrow__label">Recovery key</span>
+        <span class="badge badge--warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Not set</span>
+      </div>
+      <div class="statusrow">
+        <span class="statusrow__label">Last backup</span>
+        <span class="statusrow__value">Never</span>
+      </div>
+      <div class="statusrow">
+        <span class="statusrow__label">Backup size</span>
+        <span class="statusrow__value">—</span>
+      </div>
+      <div class="s16-btns">
+        <button class="btn btn--primary" type="button">Create a new recovery key</button>
+        <button class="btn btn--outline" type="button">Turn on encrypted backup</button>
+      </div>
+      <p class="note note--danger"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span>Without a recovery key, history cannot be restored if all devices are lost.</span></p>
+    </section>
+  </section>
+
+  <section class="variant">
+    <p class="eyebrow">State · Encrypted backup on</p>
+    <section class="card card--stack" aria-label="Backup on">
+      <div class="statusrow">
+        <span class="statusrow__label">Recovery key</span>
+        <span class="badge badge--ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Set</span>
+      </div>
+      <div class="statusrow">
+        <span class="statusrow__label">Last backup</span>
+        <span class="statusrow__value">Today, 09:02</span>
+      </div>
+      <div class="statusrow">
+        <span class="statusrow__label">Backup size</span>
+        <span class="statusrow__value">4.2 MB</span>
+      </div>
+      <p class="note note--ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Encrypted backup is on. It renews itself once a day.</span></p>
+    </section>
+  </section>
+
+  <section class="variant">
+    <p class="eyebrow">Restore from a recovery key</p>
+    <section class="card card--stack restore" aria-label="Restore flow">
+      <fieldset class="states">
+        <legend class="visually-hidden">Restore states</legend>
+        <div class="states__picker">
+          <label class="chip"><input type="radio" name="s16r" id="r-def" checked>Default</label>
+          <label class="chip"><input type="radio" name="s16r" id="r-check">Checking</label>
+          <label class="chip"><input type="radio" name="s16r" id="r-wrong">Wrong key</label>
+          <label class="chip"><input type="radio" name="s16r" id="r-done">Restored</label>
+        </div>
+      </fieldset>
+      <div class="rpane rpane--def">
+        <div class="field">
+          <label for="s16-key">Recovery key</label>
+          <textarea class="textarea" id="s16-key" placeholder="harbor river lantern …" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+          <p class="hint">Type the 24 words, in the original order.</p>
+        </div>
+        <div><button class="btn btn--primary" type="button">Restore</button></div>
+      </div>
+      <div class="rpane rpane--check">
+        <div class="field">
+          <label for="s16-key-c">Recovery key</label>
+          <textarea class="textarea" id="s16-key-c" spellcheck="false" autocapitalize="off" autocomplete="off">apple river lantern meadow copper harbor thistle orbit canvas ember willow quartz summit drift anchor fable frost hollow indigo juniper kernel lumen marble nomad</textarea>
+        </div>
+        <div class="row" role="status"><span class="spinner" aria-hidden="true"></span><span class="fs-13">Checking key…</span></div>
+      </div>
+      <div class="rpane rpane--wrong">
+        <div class="field">
+          <label for="s16-key-w">Recovery key</label>
+          <textarea class="textarea input--danger" id="s16-key-w" aria-invalid="true" aria-errormessage="s16-err" spellcheck="false" autocapitalize="off" autocomplete="off">apple river lantern meadow copper harbor thistle orbit canvas ember willow quartz summit drift anchor fable frost hollow indigo juniper kernel lumen marble apple</textarea>
+        </div>
+        <p class="note note--danger" id="s16-err" aria-live="polite"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span>That key doesn&rsquo;t match. Check the words and their order, then try again.</span></p>
+        <div><button class="btn btn--primary" type="button">Restore</button></div>
+      </div>
+      <div class="rpane rpane--done">
+        <p class="note note--ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><b>History restored.</b> Your messages are back on this device.</span></p>
+        <div><a class="btn btn--primary" href="s02-signin-dark.html">Sign in</a></div>
+      </div>
+    </section>
+  </section>
+</div>
+</div></div><nav class="tabbar" aria-label="Main"><a class="tabbar__link" href="s06-chat-dark.html"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><span>Chat</span></a><a class="tabbar__link" href="s10-devices-dark.html"><svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg><span>Devices</span></a><a class="tabbar__link" href="s12-accounts-dark.html"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Owner</span></a><a class="tabbar__link" href="s15-settings-dark.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a></nav>
+</body>
+</html>

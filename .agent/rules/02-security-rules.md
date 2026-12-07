@@ -1,0 +1,22 @@
+# 02 Security rules (always on)
+
+- Every route and Socket.IO event checks, through one central decorator: authenticated server-side session, account status `approved`, device state `trusted`, conversation membership and the specific permission.
+- Unauthenticated or unapproved requests get the same generic 404 (same headers, size and timing) on every path. No user enumeration, ever.
+- CSRF token in an `X-CSRF-Token` header on every state-changing request, plus Origin checks. Socket.IO validates an exact Origin allow-list and a device-signed challenge on every connect and reconnect.
+- Headers on all responses: strict CSP with no inline script or style and no third-party hosts, HSTS, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow, noarchive`, and `Cache-Control: no-store` on authenticated responses.
+- Render user text with `textContent` only. Never put message text, names or file names into `innerHTML` or templates unescaped.
+- Rate limits (Flask-Limiter with Redis) on login, redeem, pairing, messages and uploads. Generic error messages.
+- Logs and audit events never contain message text, keys, tokens, cookies, invite tokens or recovery material.
+- `debug=False` in production. No default or hardcoded `SECRET_KEY`. Add `.gitignore` and a secret-scanning pre-commit check.
+- Step-up (fresh passkey assertion within 5 minutes) for: creating invites, approving or removing accounts, approving or revoking devices, export and delete.
+- The server never stores plaintext messages, files, private keys or recovery keys, including in logs, caches, queues and backups.
+- Do not design your own cryptographic protocol. Use a maintained, independently audited, browser-compatible library, and tell the owner its name, version, license and maintenance status before using it.
+- All encryption and decryption happens in the browser. The true client timestamp, content type and file name are inside the ciphertext.
+- Be honest about limits: E2EE does not protect against a compromised endpoint or malicious JavaScript. Serve all JavaScript from our own static files with content-hashed names, no CDN.
+- Do not use IP or MAC filtering as access control. Use approved account + device-bound session + signed requests.
+- Invite tokens are shown once, at creation. The server stores only a hash. Lists show invite IDs (for example "Invite 7F2C"), never token fragments. Real tokens are 256-bit random, about 43 characters; the UI must wrap them.
+- Rate-limit messages are generic ("Too many attempts. Try again in 5 minutes.") and never say which account, name or token was wrong.
+- The lock screen, panic screen and blank 404 show no product name, no person's name and no message text.
+- The owner control panel never shows chat content, message text or file contents.
+- Do not claim more than the system does (see core rule 16). Delete and export screens must say what the other person keeps.
+- Pending accounts count towards the two-account limit.

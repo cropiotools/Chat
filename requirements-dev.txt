@@ -1,0 +1,7 @@
+-r requirements.txt
+
+# Pinned development, testing, UI review, and security-audit dependencies (>14 days old as of 2026-12-07).
+pytest==9.2.0               # MIT — Unit, integration, and security test runner
+playwright==1.65.2          # Apache-2.0 — Multi-viewport UI review (390/820/1440) and E2E tests
+bandit==1.9.4               # Apache-2.0 — Python static security scanner
+pip-audit==2.10.1           # Apache-2.0 — Known-vulnerability audit for installed packages
