@@ -191,16 +191,22 @@ def test_phase2_screens_and_lock_panic_privacy(app):
     for path in ("/chat", "/verify", "/settings", "/states/key_changed"):
         r = oc.get(path, base_url="https://localhost:5000")
         assert r.status_code == 200
+        assert b"<title>Duet</title>" in r.data
+        assert b"favicon.svg" in r.data
 
     # Lock and panic screens must contain no product name and no user names.
     lock_r = oc.get("/lock", base_url="https://localhost:5000")
     assert lock_r.status_code == 200
+    assert b"<title>Untitled</title>" in lock_r.data
+    assert b"favicon.svg" not in lock_r.data
     assert b"Duet" not in lock_r.data
     assert b"Aditi" not in lock_r.data
     assert b"Meera" not in lock_r.data
 
     panic_r = oc.get("/panic", base_url="https://localhost:5000")
     assert panic_r.status_code == 200
+    assert b"<title>Untitled</title>" in panic_r.data
+    assert b"favicon.svg" not in panic_r.data
     assert b"Untitled note" in panic_r.data
     assert b"Duet" not in panic_r.data
     assert b"Aditi" not in panic_r.data

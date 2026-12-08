@@ -9,7 +9,7 @@ export async function loadPrefs() {
   return {
     discreetHide: saved.discreetHide ?? true,
     discreetBlur: saved.discreetBlur ?? true,
-    neutralTitle: saved.neutralTitle ?? true,
+    neutralTitle: saved.neutralTitle ?? false,
     quietNotif: saved.quietNotif ?? false,
     darkTheme: saved.darkTheme ?? false,
     idleMinutes: saved.idleMinutes ?? 5,
@@ -26,7 +26,7 @@ export async function savePrefs(partial) {
 
 export function applyPrefs(prefs) {
   document.documentElement.setAttribute("data-theme", prefs.darkTheme ? "dark" : "light");
-  document.title = prefs.neutralTitle ? "Untitled" : "Messages";
+  document.title = prefs.neutralTitle ? "Untitled" : "Duet";
   const thread = document.querySelector(".chat-frame");
   if (thread) {
     thread.classList.toggle("veil--off", !prefs.discreetHide);

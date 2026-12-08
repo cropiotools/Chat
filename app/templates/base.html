@@ -6,8 +6,8 @@
 <meta name="color-scheme" content="{{ color_scheme | default('light dark') }}">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="referrer" content="no-referrer">
-<title>{% block title %}Untitled{% endblock %}</title>
-<link rel="icon" href="data:,">
+<title>{% block title %}Duet{% endblock %}</title>
+{% block favicon %}<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}">{% endblock %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 <body>
