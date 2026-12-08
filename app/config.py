@@ -31,6 +31,16 @@ def _parse_origins(raw: str | None) -> tuple[str, ...]:
     return tuple(o.strip().rstrip("/") for o in raw.split(",") if o.strip())
 
 
+def normalize_database_url(raw: str | None) -> str:
+    """Ensure PostgreSQL URLs use the installed psycopg v3 SQLAlchemy dialect."""
+    url = (raw or "").strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 class Config:
     """Base configuration matching .env.example and security rules."""
 
@@ -83,19 +93,24 @@ class Config:
     def load_from_env(cls, env_file: Path | None = None) -> type[Config]:
         """Load .env for non-production environments and validate required secrets."""
         target = env_file or (BASE_DIR / ".env")
-        if target.exists():
+        if os.environ.get("FLASK_ENV", "").strip().lower() != "production" and target.exists():
             load_dotenv(target, override=False)
         cls.ENV = os.environ.get("FLASK_ENV", "production").strip().lower()
         cls.SECRET_KEY = os.environ.get("SECRET_KEY", "")
         cls.ENTRY_TOKEN_SIGNING_KEY = os.environ.get("ENTRY_TOKEN_SIGNING_KEY", "")
         cls.ENTRY_TOKEN_REQUIRED = _env_bool("ENTRY_TOKEN_REQUIRED", False)
-        cls.SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL", "")
+        cls.SQLALCHEMY_DATABASE_URI = normalize_database_url(
+            os.environ.get("DATABASE_URL", "")
+        )
         cls.REDIS_URL = os.environ.get("REDIS_URL", "")
         cls.RATELIMIT_STORAGE_URI = cls.REDIS_URL or "memory://"
-        cls.WEBAUTHN_RP_ID = os.environ.get("WEBAUTHN_RP_ID", "localhost")
-        cls.WEBAUTHN_ORIGIN = os.environ.get("WEBAUTHN_ORIGIN", "https://localhost:5000")
+        railway_domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+        default_rp_id = railway_domain or "localhost"
+        default_origin = f"https://{railway_domain}" if railway_domain else "https://localhost:5000"
+        cls.WEBAUTHN_RP_ID = os.environ.get("WEBAUTHN_RP_ID") or default_rp_id
+        cls.WEBAUTHN_ORIGIN = os.environ.get("WEBAUTHN_ORIGIN") or default_origin
         cls.ALLOWED_ORIGINS = _parse_origins(
-            os.environ.get("ALLOWED_ORIGINS", "https://localhost:5000")
+            os.environ.get("ALLOWED_ORIGINS") or default_origin
         )
         cls.LEGACY_AUTH = _env_bool("LEGACY_AUTH", False)
         return cls

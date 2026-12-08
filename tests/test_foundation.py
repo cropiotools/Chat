@@ -218,3 +218,44 @@ def test_wsgi_waitress_entrypoint(monkeypatch):
         "port": 5050,
         "ident": None,
     }
+
+
+def test_railway_database_url_and_proxy_defaults(monkeypatch):
+    from app import create_app
+    from app.config import Config, normalize_database_url
+
+    assert (
+        normalize_database_url("postgres://u:p@host:5432/railway")
+        == "postgresql+psycopg://u:p@host:5432/railway"
+    )
+    assert (
+        normalize_database_url("postgresql://u:p@host:5432/railway")
+        == "postgresql+psycopg://u:p@host:5432/railway"
+    )
+    assert (
+        normalize_database_url("postgresql+psycopg://u:p@host:5432/railway")
+        == "postgresql+psycopg://u:p@host:5432/railway"
+    )
+
+    monkeypatch.setenv("FLASK_ENV", "production")
+    monkeypatch.setenv("SECRET_KEY", "x" * 48)
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+    monkeypatch.delenv("WEBAUTHN_RP_ID", raising=False)
+    monkeypatch.delenv("WEBAUTHN_ORIGIN", raising=False)
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "chat-test.up.railway.app")
+
+    prod_app = create_app()
+    assert prod_app.config["WEBAUTHN_RP_ID"] == "chat-test.up.railway.app"
+    assert prod_app.config["WEBAUTHN_ORIGIN"] == "https://chat-test.up.railway.app"
+    assert prod_app.config["ALLOWED_ORIGINS"] == ("https://chat-test.up.railway.app",)
+
+    r = prod_app.test_client().get(
+        "/signin",
+        headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "chat-test.up.railway.app"},
+    )
+    assert r.status_code == 200
+    assert "Strict-Transport-Security" in r.headers
+    # Restore Config defaults from workspace .env so sibling tests are unaffected.
+    monkeypatch.undo()
+    Config.load_from_env()

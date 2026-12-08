@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import mimetypes
+import os
 
 from flask import Flask, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 mimetypes.add_type("text/javascript", ".mjs", strict=False)
 
 from app.cli import register_cli
-from app.config import Config, validate_runtime_config
+from app.config import Config, normalize_database_url, validate_runtime_config
 from app.extensions import db, limiter, migrate, socketio
 from app.security.errors import uniform_404
 from app.security.headers import apply_security_headers
@@ -17,15 +19,26 @@ from app.security.headers import apply_security_headers
 
 def create_app(config_override: dict | None = None) -> Flask:
     """Create and configure the Flask application instance."""
+    instance_path = os.environ.get("INSTANCE_PATH", "").strip() or None
     flask_app = Flask(
         __name__,
         template_folder="templates",
         static_folder="static",
+        instance_path=instance_path,
     )
     Config.load_from_env()
     flask_app.config.from_object(Config)
     if config_override:
         flask_app.config.update(config_override)
+    flask_app.config["SQLALCHEMY_DATABASE_URI"] = normalize_database_url(
+        flask_app.config.get("SQLALCHEMY_DATABASE_URI")
+    )
+
+    if flask_app.config.get("ENV") == "production" and not flask_app.config.get("TESTING"):
+        # Trust Railway / reverse-proxy X-Forwarded-Proto & Host for HTTPS & HSTS.
+        flask_app.wsgi_app = ProxyFix(  # type: ignore[method-assign]
+            flask_app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1
+        )
 
     validate_runtime_config(flask_app.config)
 
