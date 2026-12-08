@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% set active_nav = "accounts" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page owner-page">
+  <header class="page__header">
+    <p class="eyebrow">Owner</p>
+    <h1 class="fs-22">Accounts</h1>
+    <p class="muted fs-13">{{ seats_used }} of 2 seats used. Chats are never visible here.</p>
+  </header>
+
+  <div id="owner-feedback" class="error-slot" role="alert" aria-live="polite"></div>
+
+  <section class="card card--flush" aria-labelledby="s12-heading">
+    <div class="card__head">
+      <h2 id="s12-heading">Accounts</h2>
+      <p class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Two accounts at most. Devices and sessions end at once if you remove the partner; they keep their own copy of the chat.</span></p>
+    </div>
+    <table class="table" role="table">
+      <thead>
+        <tr role="row">
+          <th scope="col" role="columnheader">Name</th>
+          <th scope="col" role="columnheader">Role</th>
+          <th scope="col" role="columnheader">Status</th>
+          <th scope="col" role="columnheader"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in accounts %}
+        <tr role="row" {% if row.status == 'pending' %}class="row--hl"{% endif %}>
+          <td role="cell" data-th="Name">
+            <span class="acct-name">
+              <span class="avatar {% if row.status == 'pending' %}avatar--muted{% elif row.role == 'partner' %}avatar--alt{% endif %}" aria-hidden="true">{{ row.display_name[:1] | upper }}</span>
+              <span class="acct-name__text">
+                <span class="acct-name__name">{{ row.display_name }}</span>
+                <span class="acct-name__sub">{% if row.id == account.id %}Signed in here{% else %}Created {{ row.created_at.strftime('%Y-%m-%d %H:%M UTC') }}{% endif %}</span>
+              </span>
+            </span>
+          </td>
+          <td role="cell" data-th="Role">{{ row.role | capitalize }}</td>
+          <td role="cell" data-th="Status">
+            {% if row.status == 'approved' %}
+            <span class="badge badge--ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Approved</span>
+            {% elif row.status == 'pending' %}
+            <span class="badge badge--warn"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>Pending</span>
+            {% else %}
+            <span class="badge"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>Removed</span>
+            {% endif %}
+          </td>
+          <td role="cell" data-th="Actions">
+            {% if row.role == 'partner' and row.status == 'pending' %}
+            <span class="acct-actions">
+              <button class="btn btn--primary" type="button" data-owner-action="approve" data-account-id="{{ row.id }}">Approve</button>
+              <button class="btn btn--outline" type="button" data-owner-action="remove" data-account-id="{{ row.id }}">Reject</button>
+            </span>
+            {% elif row.role == 'partner' and row.status == 'approved' %}
+            <button class="btn btn--danger" type="button" data-owner-action="remove" data-account-id="{{ row.id }}">Remove partner</button>
+            {% else %}
+            <span class="muted fs-13">&mdash;</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/owner.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,399 @@
+"""E2EE ciphertext relay, conversation membership, and Phase 2 screen routes."""
+
+from __future__ import annotations
+
+import base64
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from flask import Blueprint, g, jsonify, render_template, request
+from sqlalchemy import select
+
+from app.extensions import db, limiter, socketio
+from app.models.account import Account
+from app.models.device import Device
+from app.models.messaging import Conversation, ConversationMember, MessageEnvelope
+from app.security.decorators import require_auth
+from app.security.entry_gate import has_valid_entry_gate
+from app.security.errors import uniform_404
+
+messages_bp = Blueprint("messages", __name__)
+
+
+def _b64u_enc(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64u_dec(val: str) -> bytes:
+    pad = "=" * ((4 - len(val) % 4) % 4)
+    return base64.urlsafe_b64decode(val + pad)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def ensure_room_conversation(current_account: Account) -> tuple[Conversation, Account | None]:
+    """Get or create the single two-member conversation and sync approved members."""
+    conv = db.session.scalar(select(Conversation).order_by(Conversation.created_at.asc()))
+    if conv is None:
+        conv = Conversation()
+        db.session.add(conv)
+        db.session.flush()
+
+    approved_accounts = db.session.scalars(
+        select(Account).where(Account.status == "approved")
+    ).all()
+    for acc in approved_accounts:
+        member = db.session.get(ConversationMember, (conv.id, acc.id))
+        if member is None:
+            db.session.add(
+                ConversationMember(
+                    conversation_id=conv.id,
+                    account_id=acc.id,
+                    status="active",
+                )
+            )
+        elif member.status != "active":
+            member.status = "active"
+
+    db.session.commit()
+    partner = next((a for a in approved_accounts if a.id != current_account.id), None)
+    return conv, partner
+
+
+@messages_bp.get("/chat")
+@require_auth(require_trusted_device=True)
+def chat_page():
+    """S06 Chat page."""
+    conv, partner = ensure_room_conversation(g.current_account)
+    disappear = getattr(conv, "disappear_after_seconds", 0) or 0
+    return render_template(
+        "chat/chat.html",
+        account=g.current_account,
+        partner=partner,
+        conversation_id=str(conv.id),
+        disappear_after_seconds=disappear,
+        device=g.current_device,
+    )
+
+
+@messages_bp.get("/verify")
+@require_auth(require_trusted_device=True)
+def verify_page():
+    """S07 Verify fingerprint page."""
+    _conv, partner = ensure_room_conversation(g.current_account)
+    return render_template(
+        "chat/verify.html",
+        account=g.current_account,
+        partner=partner,
+        device=g.current_device,
+    )
+
+
+@messages_bp.get("/lock")
+@require_auth(require_trusted_device=False)
+def lock_page():
+    """S08 Lock screen — zero product name, zero person names, zero chat text."""
+    return render_template("chat/lock.html")
+
+
+@messages_bp.get("/panic")
+def panic_page():
+    """S09 Panic screen — plain light 'Untitled note', zero product name."""
+    if not has_valid_entry_gate():
+        return uniform_404()
+    return render_template("chat/panic.html", theme="light", color_scheme="only light")
+
+
+@messages_bp.get("/settings")
+@require_auth(require_trusted_device=True)
+def settings_page():
+    """S15 Settings page (discreet mode, notifications, disappearing messages, theme, lock)."""
+    conv, _partner = ensure_room_conversation(g.current_account)
+    disappear = getattr(conv, "disappear_after_seconds", 0) or 0
+    return render_template(
+        "settings/index.html",
+        account=g.current_account,
+        conversation_id=str(conv.id),
+        disappear_after_seconds=disappear,
+    )
+
+
+@messages_bp.get("/states/<string:state_name>")
+@require_auth(require_trusted_device=False)
+def system_state_page(state_name: str):
+    """S18 System states page (revoked, key_changed, offline, unsupported)."""
+    allowed = {"revoked", "key_changed", "offline", "unsupported"}
+    if state_name not in allowed:
+        return uniform_404()
+    return render_template("states/state.html", state_name=state_name, account=g.current_account)
+
+
+@messages_bp.get("/v1/conversations/current")
+@require_auth(require_trusted_device=True)
+def current_conversation():
+    """Return room metadata, partner info, and active trusted devices for fan-out."""
+    conv, partner = ensure_room_conversation(g.current_account)
+    member_ids = [g.current_account.id] + ([partner.id] if partner else [])
+    trusted_devices = db.session.scalars(
+        select(Device).where(
+            Device.account_id.in_(member_ids),
+            Device.state == "trusted",
+        )
+    ).all()
+    return jsonify(
+        {
+            "conversation_id": str(conv.id),
+            "disappear_after_seconds": getattr(conv, "disappear_after_seconds", 0) or 0,
+            "self": {
+                "id": str(g.current_account.id),
+                "display_name": g.current_account.display_name,
+                "device_id": str(g.current_device.id),
+            },
+            "partner": (
+                {
+                    "id": str(partner.id),
+                    "display_name": partner.display_name,
+                    "role": partner.role,
+                }
+                if partner
+                else None
+            ),
+            "trusted_devices": [
+                {
+                    "device_id": str(d.id),
+                    "account_id": str(d.account_id),
+                    "public_identity_key": _b64u_enc(d.public_identity_key),
+                    "public_device_key": _b64u_enc(d.public_device_key),
+                }
+                for d in trusted_devices
+            ],
+        }
+    )
+
+
+@messages_bp.get("/v1/messages")
+@require_auth(require_trusted_device=True)
+def list_messages():
+    """Fetch encrypted envelopes addressed to the caller's trusted device."""
+    try:
+        cursor = int(request.args.get("cursor", "0"))
+    except ValueError:
+        return jsonify({"error": "Invalid cursor."}), 400
+    limit = min(max(int(request.args.get("limit", "100") or 100), 1), 100)
+
+    conv, _partner = ensure_room_conversation(g.current_account)
+    member = db.session.get(ConversationMember, (conv.id, g.current_account.id))
+    if member is None or member.status != "active":
+        return uniform_404()
+
+    now = datetime.now(timezone.utc)
+    rows = db.session.execute(
+        select(MessageEnvelope, Device, Account)
+        .join(Device, MessageEnvelope.sender_device_id == Device.id)
+        .join(Account, Device.account_id == Account.id)
+        .where(
+            MessageEnvelope.conversation_id == conv.id,
+            MessageEnvelope.recipient_device_id == g.current_device.id,
+            MessageEnvelope.server_seq > cursor,
+            (MessageEnvelope.expires_at.is_(None) | (MessageEnvelope.expires_at > now)),
+        )
+        .order_by(MessageEnvelope.server_seq.asc())
+        .limit(limit)
+    ).all()
+
+    items = [
+        {
+            "id": str(env.id),
+            "conversation_id": str(env.conversation_id),
+            "sender_account_id": str(acc.id),
+            "sender_display_name": acc.display_name,
+            "sender_device_id": str(env.sender_device_id),
+            "recipient_device_id": str(env.recipient_device_id),
+            "ciphertext": _b64u_enc(env.ciphertext),
+            "protocol_version": env.protocol_version,
+            "server_seq": env.server_seq,
+            "server_received_at": _as_utc(env.server_received_at).isoformat(),
+            "expires_at": _as_utc(env.expires_at).isoformat() if env.expires_at else None,
+            "idempotency_key": env.idempotency_key,
+        }
+        for env, _dev, acc in rows
+    ]
+    next_cursor = items[-1]["server_seq"] if items else cursor
+    return jsonify({"messages": items, "next_cursor": next_cursor})
+
+
+@messages_bp.post("/v1/messages")
+@require_auth(require_trusted_device=True)
+@limiter.limit("60 per minute")
+def send_message():
+    """Store per-device encrypted fan-out envelopes without inspecting ciphertext."""
+    data = request.get_json(silent=True) or {}
+    conv_id_raw = data.get("conversation_id")
+    idempotency_key = (data.get("idempotency_key") or "").strip()
+    protocol_version = int(data.get("protocol_version") or 1)
+    envelopes = data.get("envelopes") or []
+
+    if not conv_id_raw or not idempotency_key or not isinstance(envelopes, list) or not envelopes:
+        return jsonify({"error": "Invalid message payload."}), 400
+    if len(idempotency_key) > 128 or len(envelopes) > 32:
+        return jsonify({"error": "Invalid message envelope limits."}), 400
+
+    try:
+        conv_id = uuid.UUID(conv_id_raw)
+    except ValueError:
+        return jsonify({"error": "Invalid conversation."}), 400
+
+    conv = db.session.get(Conversation, conv_id)
+    member = db.session.get(ConversationMember, (conv_id, g.current_account.id)) if conv else None
+    if conv is None or member is None or member.status != "active":
+        return uniform_404()
+
+    active_member_ids = db.session.scalars(
+        select(ConversationMember.account_id).where(
+            ConversationMember.conversation_id == conv.id,
+            ConversationMember.status == "active",
+        )
+    ).all()
+    valid_devices = {
+        d.id: d
+        for d in db.session.scalars(
+            select(Device).where(
+                Device.account_id.in_(active_member_ids),
+                Device.state == "trusted",
+            )
+        ).all()
+    }
+
+    now = datetime.now(timezone.utc)
+    disappear_secs = getattr(conv, "disappear_after_seconds", None)
+    expires_at = (
+        now + timedelta(seconds=disappear_secs)
+        if isinstance(disappear_secs, int) and disappear_secs > 0
+        else None
+    )
+
+    created_seqs: list[dict] = []
+    notify_devices: list[uuid.UUID] = []
+
+    for item in envelopes:
+        try:
+            rec_dev_id = uuid.UUID(item["recipient_device_id"])
+            ct_bytes = _b64u_dec(item["ciphertext"])
+        except Exception:
+            return jsonify({"error": "Invalid envelope item."}), 400
+
+        if rec_dev_id not in valid_devices or not ct_bytes:
+            return jsonify({"error": "Recipient device is not trusted in this conversation."}), 403
+        if len(ct_bytes) > 262_144:
+            return jsonify({"error": "Message envelope exceeds maximum size."}), 400
+
+        existing = db.session.scalar(
+            select(MessageEnvelope).where(
+                MessageEnvelope.sender_device_id == g.current_device.id,
+                MessageEnvelope.recipient_device_id == rec_dev_id,
+                MessageEnvelope.idempotency_key == idempotency_key,
+            )
+        )
+        if existing is not None:
+            created_seqs.append(
+                {
+                    "recipient_device_id": str(rec_dev_id),
+                    "server_seq": existing.server_seq,
+                    "server_received_at": _as_utc(existing.server_received_at).isoformat(),
+                }
+            )
+            continue
+
+        env = MessageEnvelope(
+            conversation_id=conv.id,
+            sender_device_id=g.current_device.id,
+            recipient_device_id=rec_dev_id,
+            ciphertext=ct_bytes,
+            protocol_version=protocol_version,
+            server_received_at=now,
+            expires_at=expires_at,
+            idempotency_key=idempotency_key,
+        )
+        db.session.add(env)
+        db.session.flush()
+        created_seqs.append(
+            {
+                "recipient_device_id": str(rec_dev_id),
+                "server_seq": env.server_seq,
+                "server_received_at": _as_utc(env.server_received_at).isoformat(),
+            }
+        )
+        notify_devices.append(rec_dev_id)
+
+    db.session.commit()
+
+    for rec_dev_id in notify_devices:
+        socketio.emit(
+            "message.new",
+            {"conversation_id": str(conv.id)},
+            namespace="/v1/realtime",
+            to=f"device:{rec_dev_id}",
+        )
+
+    return jsonify({"ok": True, "envelopes": created_seqs}), 201
+
+
+@messages_bp.post("/v1/receipts")
+@require_auth(require_trusted_device=True)
+@limiter.limit("60 per minute")
+def send_receipt():
+    """Relay a content-free delivery/read receipt signal to the partner's devices."""
+    data = request.get_json(silent=True) or {}
+    kind = data.get("kind")
+    idempotency_key = (data.get("idempotency_key") or "").strip()
+    if kind not in ("delivered", "read") or not idempotency_key:
+        return jsonify({"error": "Invalid receipt payload."}), 400
+
+    conv, partner = ensure_room_conversation(g.current_account)
+    if partner is None:
+        return jsonify({"ok": True}), 200
+
+    partner_devices = db.session.scalars(
+        select(Device).where(Device.account_id == partner.id, Device.state == "trusted")
+    ).all()
+    for dev in partner_devices:
+        socketio.emit(
+            "receipt.new",
+            {
+                "conversation_id": str(conv.id),
+                "idempotency_key": idempotency_key,
+                "kind": kind,
+            },
+            namespace="/v1/realtime",
+            to=f"device:{dev.id}",
+        )
+    return jsonify({"ok": True}), 200
+
+
+@messages_bp.post("/v1/conversations/<uuid:conv_id>/disappearing")
+@require_auth(require_trusted_device=True)
+def set_disappearing_messages(conv_id: uuid.UUID):
+    """Set FR-16 disappearing messages timer (Off, 1 hour, 1 day, 7 days)."""
+    data = request.get_json(silent=True) or {}
+    secs = data.get("disappear_after_seconds")
+    if secs not in (0, 3600, 86400, 604800):
+        return jsonify({"error": "Invalid disappearing timer value."}), 400
+
+    conv = db.session.get(Conversation, conv_id)
+    member = db.session.get(ConversationMember, (conv_id, g.current_account.id)) if conv else None
+    if conv is None or member is None or member.status != "active":
+        return uniform_404()
+
+    conv.disappear_after_seconds = secs
+    from app.security.audit import log_audit_event
+
+    log_audit_event(
+        "disappearing_updated",
+        "success",
+        actor_account_id=g.current_account.id,
+        meta={"seconds": secs},
+    )
+    db.session.commit()
+    return jsonify({"ok": True, "disappear_after_seconds": secs}), 200

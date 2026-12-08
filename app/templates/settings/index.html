@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% set active_nav = "settings" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page settings-page">
+  <header class="page__header">
+    <h1 class="fs-22">Settings</h1>
+    <p class="muted fs-13">Quiet by default. Change only what you need.</p>
+  </header>
+
+  <section class="card card--stack" aria-labelledby="s15t1">
+    <h2 id="s15t1">Discreet mode</h2>
+    <div class="setting-row">
+      <span class="setting-row__text" id="s15-l1">
+        <span class="setting-row__title">Hide message text</span>
+        <span class="setting-row__desc">Tap a message to reveal it for 8 seconds.</span>
+      </span>
+      <label class="switch" for="set-hide">
+        <input id="set-hide" class="switch__input" type="checkbox" role="switch" checked aria-labelledby="s15-l1">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
+    <div class="setting-row">
+      <span class="setting-row__text" id="s15-l2">
+        <span class="setting-row__title">Blur when window loses focus</span>
+        <span class="setting-row__desc">Message text hides the moment you switch windows.</span>
+      </span>
+      <label class="switch" for="set-blur">
+        <input id="set-blur" class="switch__input" type="checkbox" role="switch" checked aria-labelledby="s15-l2">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
+    <div class="setting-row">
+      <span class="setting-row__text" id="s15-l3">
+        <span class="setting-row__title">Neutral tab title</span>
+        <span class="setting-row__desc">The browser tab shows &ldquo;Untitled&rdquo;.</span>
+      </span>
+      <label class="switch" for="set-title">
+        <input id="set-title" class="switch__input" type="checkbox" role="switch" checked aria-labelledby="s15-l3">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
+    <div class="setting-row">
+      <span class="setting-row__text" id="s15-l4">
+        <span class="setting-row__title">Quiet notifications</span>
+        <span class="setting-row__desc">Content-free activity signal only.</span>
+      </span>
+      <label class="switch" for="set-notif">
+        <input id="set-notif" class="switch__input" type="checkbox" role="switch" aria-labelledby="s15-l4">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
+    <p class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Panic key: press <kbd class="kbd">Esc</kbd> twice.</span></p>
+  </section>
+
+  <section class="card card--stack" aria-labelledby="s15t-dis">
+    <h2 id="s15t-dis">Disappearing messages</h2>
+    <div class="field">
+      <label for="set-disappear">Delete messages after</label>
+      <select class="select" id="set-disappear" data-conversation-id="{{ conversation_id }}">
+        <option value="0" {% if disappear_after_seconds == 0 %}selected{% endif %}>Off</option>
+        <option value="3600" {% if disappear_after_seconds == 3600 %}selected{% endif %}>1 hour</option>
+        <option value="86400" {% if disappear_after_seconds == 86400 %}selected{% endif %}>1 day</option>
+        <option value="604800" {% if disappear_after_seconds == 604800 %}selected{% endif %}>7 days</option>
+      </select>
+      <p class="hint">Applies to new messages in this conversation. Both of you see the same setting.</p>
+    </div>
+    <div id="settings-status" class="fs-13 muted" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card card--stack" aria-labelledby="s15t2">
+    <h2 id="s15t2">Appearance and lock</h2>
+    <div class="setting-row">
+      <span class="setting-row__text" id="s15-l5">
+        <span class="setting-row__title">Dark theme</span>
+        <span class="setting-row__desc">Follows your choice on this device.</span>
+      </span>
+      <label class="switch" for="set-dark">
+        <input id="set-dark" class="switch__input" type="checkbox" role="switch" aria-labelledby="s15-l5">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
+    <div class="field">
+      <label for="set-lock">Lock after inactivity</label>
+      <select class="select" id="set-lock">
+        <option value="1">After 1 minute</option>
+        <option value="5" selected>After 5 minutes</option>
+        <option value="15">After 15 minutes</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="card card--stack" aria-labelledby="s15t3">
+    <h2 id="s15t3">Data and account</h2>
+    <div class="acct-row">
+      <span class="avatar" aria-hidden="true">{{ account.display_name[:1] | upper }}</span>
+      <span class="acct-row__text">
+        <span class="acct-row__name">{{ account.display_name }}</span>
+        <span class="acct-row__sub">{{ account.role | capitalize }}</span>
+      </span>
+    </div>
+    <div class="row">
+      <a class="btn btn--outline" href="/settings/recovery">Recovery &amp; backup</a>
+      <a class="btn btn--outline" href="/settings/account">Export &amp; delete</a>
+    </div>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/settings.js') }}"></script>
+{% endblock %}

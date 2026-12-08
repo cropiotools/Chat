@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% set active_nav = "chat" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<main class="page verify-page">
+  <header class="page__header">
+    <h1 class="fs-22">Verify fingerprint</h1>
+    <p class="muted fs-13">Read these numbers aloud to {{ partner.display_name if partner else "your partner" }} in person or on a trusted call. They must match on both screens.</p>
+  </header>
+  <section class="card card--stack">
+    <h2 class="fs-17">Safety numbers</h2>
+    <ol id="verify-grid" class="codegrid" data-partner-id="{{ partner.id if partner else '' }}"></ol>
+    <div id="verify-status" class="fs-13 muted" role="status" aria-live="polite"></div>
+    <div class="row row--end">
+      <a class="btn btn--outline" href="/chat">Close</a>
+      <button id="verify-match-btn" class="btn btn--primary" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>They match
+      </button>
+    </div>
+  </section>
+</main>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/verify.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="s01-stage">
+  <section class="authcard">
+    <div class="row">
+      <span class="pkicon"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
+      <h1 class="fs-22">Enroll passkey</h1>
+    </div>
+    <p class="fs-13 muted">Use your one-time bootstrap or approved invite token to create a passkey and device key in this browser.</p>
+
+    <form id="enroll-form" class="stack" novalidate>
+      <div class="field">
+        <label for="enroll-name">Your name</label>
+        <input class="input" id="enroll-name" name="display_name" autocomplete="username" minlength="3" maxlength="32" required>
+      </div>
+      <div class="field">
+        <label for="enroll-token">One-time token</label>
+        <input class="input mono" id="enroll-token" name="enrollment_token" value="{{ token }}" autocomplete="off" spellcheck="false" required>
+      </div>
+      <div id="enroll-error" class="error-slot" role="alert" aria-live="polite"></div>
+      <button id="enroll-btn" class="btn btn--primary btn--block" type="submit">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+        <span>Create passkey and sign in</span>
+      </button>
+    </form>
+    <p class="fs-13"><a href="/signin">Back to sign in</a></p>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/auth.js') }}"></script>
+{% endblock %}

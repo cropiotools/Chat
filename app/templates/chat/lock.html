@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Untitled{% endblock %}
+{% block body %}
+<main class="lockstage">
+  <div class="lockback" aria-hidden="true">
+    <div class="lockback__side">
+      <span class="bar bar--w1"></span><span class="bar bar--w2"></span><span class="bar bar--w3"></span>
+    </div>
+    <div class="lockback__main">
+      <span class="bar bar--w3"></span>
+      <span class="bub bub--tail"></span>
+      <span class="bub bub--me"></span>
+      <span class="bub bub--tail bub--long"></span>
+    </div>
+  </div>
+  <div class="lockscrim" aria-hidden="true"></div>
+  <section class="lockcard" aria-labelledby="s8t">
+    <span class="lockcard__icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
+    <h1 id="s8t">Locked</h1>
+    <p>Unlock with your passkey to continue.</p>
+    <div id="lock-error" class="error-text" role="alert" aria-live="polite"></div>
+    <button id="unlock-btn" class="btn btn--primary btn--block" type="button">
+      <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Unlock
+    </button>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/lock.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% set active_nav = "settings" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page settings-page">
+  <header class="page__header">
+    <h1 class="fs-22">Recovery and backup</h1>
+    <p class="muted fs-13">Your recovery key is never sent to the server. Without a recovery key, history cannot be restored if all devices are lost.</p>
+  </header>
+
+  <section class="card card--stack">
+    <h2 class="fs-17">Encrypted cloud backup</h2>
+    {% if latest_backup %}
+    <p class="fs-13 muted">Latest backup: version {{ latest_backup.version }} ({{ latest_backup.created_at.strftime('%Y-%m-%d %H:%M UTC') }})</p>
+    {% else %}
+    <p class="note note--danger"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span>No encrypted backup saved yet.</span></p>
+    {% endif %}
+    <div class="row">
+      <button id="create-recovery-btn" class="btn btn--primary" type="button">Create a new recovery key &amp; backup</button>
+      <button id="download-enc-backup-btn" class="btn btn--outline" type="button">Download encrypted backup</button>
+    </div>
+    <p class="hint">A new key replaces the old one. Write the 24 words on paper, away from this device.</p>
+    <div id="recovery-phrase-box" class="stack stack--tight is-hidden">
+      <ol id="recovery-word-grid" class="wordgrid"></ol>
+    </div>
+  </section>
+
+  <section class="card card--stack">
+    <h2 class="fs-17">Restore from recovery key</h2>
+    <div class="field">
+      <label for="restore-words-input">24 recovery words (space-separated)</label>
+      <textarea id="restore-words-input" class="textarea mono" autocomplete="off" spellcheck="false" placeholder="Enter your 24 words in order"></textarea>
+    </div>
+    <div class="row">
+      <button id="restore-cloud-btn" class="btn btn--outline" type="button">Restore from cloud backup</button>
+    </div>
+    <div id="backup-status" class="fs-13 muted" role="status" aria-live="polite"></div>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/backup.js') }}"></script>
+{% endblock %}

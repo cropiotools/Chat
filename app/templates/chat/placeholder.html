@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page">
+  <header class="page__header">
+    <p class="eyebrow">Room</p>
+    <h1 class="fs-22">Signed in as {{ account.display_name }}</h1>
+    <p class="muted fs-13">
+      {% if partner %}
+        Partner: {{ partner.display_name }}
+      {% else %}
+        Waiting for your partner to join and be approved.
+      {% endif %}
+    </p>
+  </header>
+  <section class="card card--stack">
+    <h2 class="fs-17">Login gate active</h2>
+    <p class="fs-13 muted">Session, server-side approval, and device binding are verified. End-to-end encrypted chat arrives in Phase 2.</p>
+    <div class="row">
+      <button id="logout-btn" class="btn btn--outline" type="button" data-csrf="{{ g.csrf_token }}">Sign out</button>
+    </div>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/auth.js') }}"></script>
+{% endblock %}

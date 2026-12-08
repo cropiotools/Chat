@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="s01-stage">
+  <section class="authcard" data-csrf="{{ g.csrf_token }}" data-device-id="{{ device.id }}">
+    <h1 class="fs-22">Add this device</h1>
+    <p class="fs-13 muted">On a trusted device, open Devices and enter this code. Expires in 2:00.</p>
+    <div class="code-box mono center fs-22" id="pair-code-display">------</div>
+    <p id="pair-countdown" class="fs-13 muted" role="status">Time remaining: 2:00</p>
+    <div class="prog" aria-hidden="true">
+      <i class="on"></i><i class="on"></i><i id="pair-prog-bar"></i>
+    </div>
+    <div id="pair-add-error" class="error-slot" role="alert" aria-live="polite"></div>
+    <button id="pair-refresh-btn" class="btn btn--outline btn--block" type="button">New code</button>
+    <button id="pair-signout-btn" class="btn btn--quiet btn--block" type="button" data-csrf="{{ g.csrf_token }}">Sign out</button>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/devices.js') }}"></script>
+{% endblock %}

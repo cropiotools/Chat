@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="s01-stage">
+  <section class="authcard">
+    <h1 class="fs-22">Restore with your recovery key</h1>
+    <p class="fs-13 muted">Enter your 24 words in order and select your downloaded encrypted backup file.</p>
+
+    <form id="standalone-restore-form" class="stack" novalidate>
+      <ol class="wordgrid">
+        {% for i in range(1, 25) %}
+        <li>
+          <span class="n">{{ i }}</span>
+          <input class="input mono" type="text" data-word-index="{{ i }}" autocomplete="off" spellcheck="false" aria-label="Recovery word {{ i }}" required>
+        </li>
+        {% endfor %}
+      </ol>
+      <div class="field">
+        <label for="restore-file-input">Encrypted backup file</label>
+        <input id="restore-file-input" class="input" type="file" accept="application/json">
+      </div>
+      <div id="standalone-restore-status" class="fs-13" role="status" aria-live="polite"></div>
+      <button class="btn btn--primary btn--block" type="submit">Restore</button>
+    </form>
+    <ul id="standalone-restore-preview" class="list"></ul>
+    <p class="fs-13"><a href="/signin">Back to sign in</a></p>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/backup.js') }}"></script>
+{% endblock %}

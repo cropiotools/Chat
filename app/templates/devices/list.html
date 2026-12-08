@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% set active_nav = "devices" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page owner-page">
+  <header class="page__header">
+    <h1 class="fs-22">Your devices</h1>
+    <p class="muted fs-13">On the new device, sign in to view its 6-digit code. Enter that code here to approve it. Codes expire after two minutes.</p>
+  </header>
+
+  <div id="devices-feedback" class="error-slot" role="alert" aria-live="polite"></div>
+
+  <section class="card card--stack" aria-labelledby="s10-pair">
+    <h2 id="s10-pair" class="fs-17">Enter pairing code</h2>
+    <form id="pair-approve-form" class="row" novalidate>
+      <div class="field grow">
+        <label for="pair-code-input">6-digit code from new device</label>
+        <input id="pair-code-input" class="input mono" inputmode="numeric" maxlength="7" placeholder="472 193" autocomplete="off" required>
+      </div>
+      <button id="pair-approve-btn" class="btn btn--primary" type="submit">Approve device</button>
+    </form>
+  </section>
+
+  <section class="card card--flush" aria-labelledby="s10-list">
+    <div class="card__head"><h2 id="s10-list">Devices</h2></div>
+    <ul class="list">
+      {% for d in devices %}
+      <li class="list__row row--between">
+        <span class="stack stack--tight">
+          <span class="w600">
+            Device {{ d.short_id }}
+            {% if d.is_current %}<span class="tag">This one</span>{% endif %}
+          </span>
+          <span class="fs-12 muted">Added {{ d.created_at.strftime('%Y-%m-%d %H:%M UTC') }} &middot; {{ d.enrollment_method }}</span>
+        </span>
+        <span class="row">
+          {% if d.state == 'trusted' %}
+          <span class="badge badge--ok"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Trusted</span>
+          {% elif d.state == 'pending' %}
+          <span class="badge badge--warn"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>Pending</span>
+          {% else %}
+          <span class="badge"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>Revoked</span>
+          {% endif %}
+          {% if d.state != 'revoked' and not d.is_current %}
+          <button class="btn btn--danger" type="button" data-revoke-device="{{ d.id }}">Revoke</button>
+          {% endif %}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/devices.js') }}"></script>
+{% endblock %}

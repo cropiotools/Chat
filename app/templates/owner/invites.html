@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% set active_nav = "invites" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page owner-page">
+  <header class="page__header">
+    <p class="eyebrow">Owner</p>
+    <h1 class="fs-22">Invitations</h1>
+    <p class="muted fs-13">{{ seats_used }} of 2 seats used.</p>
+  </header>
+
+  <div id="owner-feedback" class="error-slot" role="alert" aria-live="polite"></div>
+
+  <section class="card card--stack" aria-labelledby="s13-create">
+    <h2 id="s13-create">Create invite</h2>
+    <p class="fs-13 muted">Create a single-use invite, send it over a separate channel, and approve the account when it arrives.</p>
+    <div class="row">
+      <button id="create-invite-btn" class="btn btn--primary" type="button" {% if seats_used >= 2 %}disabled{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Create invite
+      </button>
+    </div>
+    {% if seats_used >= 2 %}
+    <p class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Two accounts are active. Remove the partner to free a seat.</span></p>
+    {% endif %}
+    <div id="new-invite-box" class="stack stack--tight is-hidden">
+      <div class="tokenbox">
+        <code id="new-invite-token"></code>
+      </div>
+      <p class="note"><svg class="icon" aria-hidden="true"><use href="#i-eye-off"/></svg><span>Shown once. Send it over a separate channel. Expires in 24 hours.</span></p>
+    </div>
+  </section>
+
+  <section class="card card--flush" aria-labelledby="s13-past">
+    <div class="card__head">
+      <h2 id="s13-past">Past invites</h2>
+    </div>
+    <ul class="list">
+      {% for inv in invites %}
+      <li class="list__row invite-row">
+        <code>{{ inv.label }}</code>
+        <span class="invite-row__date">Expires {{ inv.expires_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+        <span class="badge {% if inv.status == 'unused' %}badge--accent{% elif inv.status == 'used' %}badge--ok{% elif inv.status == 'expired' %}badge--warn{% endif %}">{{ inv.status | capitalize }}</span>
+        {% if inv.status == 'unused' %}
+        <button class="btn btn--danger" type="button" data-owner-action="revoke-invite" data-invite-id="{{ inv.id }}">Revoke</button>
+        {% endif %}
+      </li>
+      {% else %}
+      <li class="list__row"><span class="muted fs-13">No invitations yet.</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/owner.js') }}"></script>
+{% endblock %}

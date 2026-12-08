@@ -80,8 +80,9 @@ CREATE INDEX prekeys_free_idx ON prekeys (device_id) WHERE used_at IS NULL;
 
 -- ---------- conversation ----------
 CREATE TABLE conversations (
-  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_at timestamptz NOT NULL DEFAULT now()
+  id                       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  disappear_after_seconds  integer NOT NULL DEFAULT 0 CHECK (disappear_after_seconds IN (0, 3600, 86400, 604800)),
+  created_at               timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE conversation_members (
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

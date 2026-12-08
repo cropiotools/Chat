@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="auth">
+  <section class="auth__panel">
+    <div class="auth__brand">
+      <span class="brandmark"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
+      <span>Duet</span>
+    </div>
+    <h1 class="auth__headline">A private room for two people.</h1>
+    <div class="auth__points">
+      <div class="point">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+        <span>
+          <span class="point__title">End-to-end encrypted</span>
+          <span class="point__desc">Messages are encrypted on your device. Only the two of you can read them.</span>
+        </span>
+      </div>
+      <div class="point">
+        <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+        <span>
+          <span class="point__title">Verified once, together</span>
+          <span class="point__desc">You confirm each other&rsquo;s keys in person or on a trusted call.</span>
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <section class="auth__stage">
+    <h2 class="visually-hidden">Join with invite</h2>
+    <div class="authcard">
+      <nav class="authtabs" aria-label="Authentication">
+        <a class="authtabs__link" href="/signin">Sign in</a>
+        <a class="authtabs__link" href="/join" aria-current="page">Join with invite</a>
+      </nav>
+
+      <form id="join-form" class="stack" novalidate>
+        <div class="field">
+          <label for="join-name">Display name</label>
+          <input class="input" id="join-name" name="display_name" autocomplete="off" minlength="3" maxlength="32" required>
+          <p class="hint">3 to 32 characters. Shown to your partner.</p>
+        </div>
+
+        <div class="field">
+          <label for="join-token">Invite token</label>
+          <input class="input mono" id="join-token" name="invite_token" autocomplete="off" spellcheck="false" required>
+          <p class="hint">Single-use token shared by the owner.</p>
+        </div>
+
+        <div id="join-error" class="error-slot" role="alert" aria-live="polite"></div>
+
+        <button id="join-btn" class="btn btn--primary btn--block" type="submit">Continue</button>
+        <p class="fs-13 muted">Already have an account? <a href="/signin">Sign in</a></p>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/auth.js') }}"></script>
+{% endblock %}

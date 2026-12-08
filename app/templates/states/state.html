@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="s01-stage">
+  <section class="authcard">
+    {% if state_name == 'revoked' %}
+    <h1 class="fs-22">This device is no longer trusted</h1>
+    <p class="fs-13 muted">Ask the owner or approve a new device from a trusted device before signing in again.</p>
+    <a class="btn btn--primary btn--block" href="/signin">Go to sign in</a>
+    {% elif state_name == 'key_changed' %}
+    <h1 class="fs-22">Device list changed</h1>
+    <p class="fs-13 muted">Your partner&rsquo;s device list changed. Verify fingerprints again before trusting new messages.</p>
+    <a class="btn btn--primary btn--block" href="/verify">Verify again</a>
+    {% elif state_name == 'offline' %}
+    <h1 class="fs-22">You are offline</h1>
+    <p class="fs-13 muted">Waiting for a connection. Messages you send wait until the link returns.</p>
+    <a class="btn btn--outline btn--block" href="/chat">Retry</a>
+    {% else %}
+    <h1 class="fs-22">Browser not supported</h1>
+    <p class="fs-13 muted">This browser lacks Web Crypto, IndexedDB, or WebAuthn passkey support.</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

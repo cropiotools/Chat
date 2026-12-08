@@ -1,0 +1,49 @@
+<div class="shell" data-csrf="{{ g.csrf_token }}" data-account-id="{{ account.id }}" data-device-id="{{ g.current_device.id }}" data-display-name="{{ account.display_name }}">
+  <aside class="sidebar" aria-label="Main">
+    <div class="sidebar__brand">
+      <span class="brandmark"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
+      <span>Duet</span>
+    </div>
+    <div class="profile">
+      <span class="avatar" aria-hidden="true">{{ account.display_name[:1] | upper }}</span>
+      <div>
+        <div class="profile__name">{{ account.display_name }}</div>
+        <div class="profile__role">{{ account.role | capitalize }}</div>
+      </div>
+    </div>
+    <nav class="nav" aria-label="Sections">
+      <a class="nav__link" href="/chat" {% if active_nav == 'chat' %}aria-current="page"{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Chat
+      </a>
+      <a class="nav__link" href="/devices" {% if active_nav == 'devices' %}aria-current="page"{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg>Devices
+      </a>
+      {% if account.role == 'owner' %}
+      <a class="nav__link" href="/owner/accounts" {% if active_nav in ('accounts', 'invites', 'sessions') %}aria-current="page"{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Owner
+      </a>
+      {% endif %}
+      <a class="nav__link" href="/settings" {% if active_nav == 'settings' %}aria-current="page"{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings
+      </a>
+      {% if account.role == 'owner' and active_nav in ('accounts', 'invites', 'sessions') %}
+      <div class="stack stack--tight">
+        <a class="nav__link fs-13" href="/owner/accounts" {% if active_nav == 'accounts' %}aria-current="page"{% endif %}>Accounts</a>
+        <a class="nav__link fs-13" href="/owner/invites" {% if active_nav == 'invites' %}aria-current="page"{% endif %}>Invitations</a>
+        <a class="nav__link fs-13" href="/owner/sessions" {% if active_nav == 'sessions' %}aria-current="page"{% endif %}>Sessions &amp; log</a>
+      </div>
+      {% endif %}
+    </nav>
+    <div class="sidebar__spacer"></div>
+    <div class="sidebar__footer">
+      <p id="session-timer" class="timer" role="status">
+        <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+        <span>Session ends in <b id="session-timer-text" class="tnum">--:--</b></span>
+      </p>
+      <button id="lock-now-btn" class="btn btn--outline btn--block" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Lock now
+      </button>
+      <button id="sidebar-logout-btn" class="btn btn--quiet btn--block" type="button" data-csrf="{{ g.csrf_token }}">Sign out</button>
+    </div>
+  </aside>
+  <div class="main">

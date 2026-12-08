@@ -1,28 +1,21 @@
 # TODO
 
 ## Next (maximum 5, in order)
-1. Owner confirms the pending decisions in DECISIONS.md (entry gate, recovery, limits, hosting, product name).
-2. Owner sends the existing project code; run /start-session, then /audit-existing-code.
-3. Fill the EXISTING rows in FEATURES.md and add a smoke test for each.
-4. Run /login-first until the Login Gate (L-01 to L-09) passes.
-5. Build the gap screens (S16b, S15 disappearing row, rate-limit state, attachment errors) as HTML mockups with /build-screen.
+1. Install Playwright Chromium (`.\venv\Scripts\playwright.exe install chromium`) and run `/review-ui` across 390, 820, 1440 px (light & dark) on `S01`–`S18` and `S16b` to promote screens from `Built` to `Verified`.
+2. Add Socket.IO `/v1/realtime` connect/Origin/disconnect test (`M-05`).
+3. Phase 5 hardening: CSP/XSS/WebSocket audit, load test, backup restore drill, and Phase 5 observability (`FR-14`).
+4. Owner confirms open decisions in `DECISIONS.md` (hosting/reverse proxy, final product name, owner-delete room behavior, generic vs specific name-taken message).
+5. Phase 6 Launch sign-off (and Phase 7 Calls `S19` only after Phase 6).
 
 ## Later
-- Phase 1B to Phase 7 as listed in FEATURES.md and README.md.
-- Add `conversations.disappear_after_seconds`, `call_sessions` and push storage to the schema (needs owner approval).
+- Phase 7: WebRTC two-person voice & video calls (`call_sessions`, TURN relay, `S19`).
 
 ## Questions waiting for the owner
-- Confirm the items marked "Pending owner confirmation" in DECISIONS.md.
-- Hosting provider, region and domain; reverse proxy choice.
-- Browser protocol library (name, version, license, audit status).
-- Product name; does the UI also need Hindi?
-- "Name already taken": generic or specific message?
-- What happens to the room if the owner deletes their account?
-- Office policy: are personal devices and a personal network allowed?
-- Browser support matrix.
-
-## Pre-implementation gates
-Scope frozen, decisions made, UI signed off, workflows walked through, feasibility tests (browser crypto, passkeys, entry-token gate), existing code audited, risks and policy checked, process set up (git, environments, agent pack).
+- Confirm pending defaults in `DECISIONS.md` (`libsodium-wrappers@0.8.4` choice, entry gate, Mode A+B recovery, 100 MB/receipts, session limits).
+- Hosting provider, region, domain, and reverse proxy (Caddy/Nginx).
+- Product name (`Duet` vs final) and whether Hindi UI is needed.
+- What happens to the room when the owner deletes their account?
+- Office policy on personal devices/network and browser support matrix.
 
 ## Suggestions (not approved)
 (none yet)

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="s01-stage">
+  <section class="authcard">
+    <h1 class="fs-22">First-device setup</h1>
+    <p class="fs-13 muted">Finish trusting this device before entering the room.</p>
+    <div class="prog" aria-label="Setup progress">
+      <i class="on"></i>
+      <i class="on"></i>
+      <i></i>
+      <i></i>
+    </div>
+    <ol class="stack stack--tight fs-13">
+      <li>1. Passkey verified for <span class="w600">{{ account.display_name }}</span></li>
+      <li>2. Device key bound to this browser</li>
+      <li>3. Verify fingerprint with your partner after entering</li>
+      <li>4. Save your recovery key once Phase 4 backup setup is added</li>
+    </ol>
+    <div id="setup-status" class="error-slot" role="status" aria-live="polite"></div>
+    <button id="complete-setup-btn" class="btn btn--primary btn--block" type="button" data-csrf="{{ g.csrf_token }}">Trust this device and continue</button>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/auth.js') }}"></script>
+{% endblock %}

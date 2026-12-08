@@ -1,0 +1,19 @@
+  </div>
+</div>
+<nav class="tabbar" aria-label="Main">
+  <a class="tabbar__link" href="/chat" {% if active_nav == 'chat' %}aria-current="page"{% endif %}>
+    <svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><span>Chat</span>
+  </a>
+  <a class="tabbar__link" href="/devices" {% if active_nav == 'devices' %}aria-current="page"{% endif %}>
+    <svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg><span>Devices</span>
+  </a>
+  {% if account.role == 'owner' %}
+  <a class="tabbar__link" href="/owner/accounts" {% if active_nav in ('accounts', 'invites', 'sessions') %}aria-current="page"{% endif %}>
+    <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Owner</span>
+  </a>
+  {% endif %}
+  <a class="tabbar__link" href="/settings" {% if active_nav == 'settings' %}aria-current="page"{% endif %}>
+    <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span>
+  </a>
+</nav>
+<script type="module" src="{{ url_for('static', filename='js/session_ui.js') }}"></script>

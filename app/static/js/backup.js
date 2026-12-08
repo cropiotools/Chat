@@ -1,0 +1,256 @@
+// Phase 4: Recovery & Backup (S16), Standalone Restore (S16b), Export & Delete (S17).
+
+import {
+  decryptBackupPayload,
+  encryptBackupPayload,
+  generateRecoveryPhrase,
+  idbClearHistory,
+  loadEncryptedHistory,
+  saveEncryptedHistoryItem,
+} from "./crypto.js";
+
+function b64uToBuf(b64u) {
+  const pad = "=".repeat((4 - (b64u.length % 4)) % 4);
+  const bin = atob(b64u.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+function bufToB64u(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function getCsrf() {
+  const shell = document.querySelector(".shell");
+  return shell ? shell.dataset.csrf || "" : "";
+}
+
+async function performStepUp() {
+  const csrf = getCsrf();
+  const optResp = await fetch("/v1/auth/step-up/options", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+  });
+  const optBody = await optResp.json();
+  const pk = optBody.options;
+  pk.challenge = b64uToBuf(pk.challenge);
+  if (pk.allowCredentials) {
+    pk.allowCredentials = pk.allowCredentials.map((c) => ({ ...c, id: b64uToBuf(c.id) }));
+  }
+  const cred = await navigator.credentials.get({ publicKey: pk });
+  const verResp = await fetch("/v1/auth/step-up", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      challenge_id: optBody.challenge_id,
+      credential: {
+        id: cred.id,
+        rawId: bufToB64u(cred.rawId),
+        type: cred.type,
+        response: {
+          authenticatorData: bufToB64u(cred.response.authenticatorData),
+          clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+          signature: bufToB64u(cred.response.signature),
+          userHandle: cred.response.userHandle ? bufToB64u(cred.response.userHandle) : null,
+        },
+      },
+    }),
+  });
+  if (!verResp.ok) throw new Error("Passkey verification failed.");
+}
+
+async function fetchWithStepUp(url, method = "POST") {
+  const run = async () => {
+    const r = await fetch(url, {
+      method,
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+    });
+    const body = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, body };
+  };
+  let res = await run();
+  if (res.status === 403 && res.body?.step_up_required) {
+    await performStepUp();
+    res = await run();
+  }
+  return res;
+}
+
+// S16: Generate recovery phrase & upload encrypted backup
+const createKeyBtn = document.getElementById("create-recovery-btn");
+const phraseGrid = document.getElementById("recovery-word-grid");
+const phraseWrap = document.getElementById("recovery-phrase-box");
+const backupStatus = document.getElementById("backup-status");
+const downloadEncBtn = document.getElementById("download-enc-backup-btn");
+const restoreCloudBtn = document.getElementById("restore-cloud-btn");
+const restoreWordsInput = document.getElementById("restore-words-input");
+
+let currentWords = null;
+
+createKeyBtn?.addEventListener("click", async () => {
+  currentWords = await generateRecoveryPhrase();
+  if (phraseGrid && phraseWrap) {
+    phraseGrid.textContent = "";
+    currentWords.forEach((word, i) => {
+      const li = document.createElement("li");
+      const n = document.createElement("span");
+      n.className = "n";
+      n.textContent = String(i + 1);
+      const w = document.createElement("span");
+      w.textContent = word;
+      li.append(n, w);
+      phraseGrid.appendChild(li);
+    });
+    phraseWrap.classList.remove("is-hidden");
+  }
+  const items = await loadEncryptedHistory();
+  const { encryptedBlobB64, ciphertextDigestB64 } = await encryptBackupPayload(currentWords, items);
+  const r = await fetch("/v1/backups", {
+    method: "POST",
+    headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      encrypted_blob: encryptedBlobB64,
+      ciphertext_digest: ciphertextDigestB64,
+    }),
+  });
+  if (backupStatus) {
+    backupStatus.textContent = r.ok
+      ? "Encrypted backup saved. Write down your 24 words on paper."
+      : "Could not save encrypted backup.";
+  }
+});
+
+downloadEncBtn?.addEventListener("click", async () => {
+  const r = await fetch("/v1/backups");
+  const data = await r.json().catch(() => ({}));
+  if (!data.backup) {
+    if (backupStatus) backupStatus.textContent = "No cloud backup saved yet.";
+    return;
+  }
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(data.backup)], { type: "application/json" })
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `encrypted-backup-v${data.backup.version}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+restoreCloudBtn?.addEventListener("click", async () => {
+  if (!restoreWordsInput) return;
+  const words = restoreWordsInput.value.trim().split(/\s+/);
+  if (words.length !== 24) {
+    if (backupStatus) backupStatus.textContent = "Enter all 24 recovery words in order.";
+    return;
+  }
+  try {
+    const r = await fetch("/v1/backups");
+    const data = await r.json().catch(() => ({}));
+    if (!data.backup) {
+      if (backupStatus) backupStatus.textContent = "No backup available to restore.";
+      return;
+    }
+    const payload = await decryptBackupPayload(words, data.backup.encrypted_blob);
+    for (const item of payload.items || []) {
+      await saveEncryptedHistoryItem(item);
+    }
+    if (backupStatus) {
+      backupStatus.textContent = `Restored ${(payload.items || []).length} messages locally.`;
+    }
+  } catch (_err) {
+    if (backupStatus) backupStatus.textContent = "Recovery key did not decrypt the backup.";
+  }
+});
+
+// S16b: Standalone restore (signed out) from encrypted backup JSON file + 24 word inputs
+const standaloneForm = document.getElementById("standalone-restore-form");
+if (standaloneForm) {
+  const wordInputs = document.querySelectorAll("[data-word-index]");
+  const fileInput = document.getElementById("restore-file-input");
+  const outSlot = document.getElementById("standalone-restore-status");
+  const previewList = document.getElementById("standalone-restore-preview");
+
+  standaloneForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (outSlot) outSlot.textContent = "";
+    const words = Array.from(wordInputs)
+      .sort((a, b) => Number(a.dataset.wordIndex) - Number(b.dataset.wordIndex))
+      .map((el) => el.value.trim().toLowerCase());
+    if (words.some((w) => !w)) {
+      if (outSlot) outSlot.textContent = "Enter all 24 recovery words in order.";
+      return;
+    }
+    const file = fileInput?.files?.[0];
+    if (!file) {
+      if (outSlot) outSlot.textContent = "Choose your encrypted backup JSON file.";
+      return;
+    }
+    try {
+      const parsed = JSON.parse(await file.text());
+      const payload = await decryptBackupPayload(words, parsed.encrypted_blob);
+      for (const item of payload.items || []) {
+        await saveEncryptedHistoryItem(item);
+      }
+      if (outSlot) {
+        outSlot.textContent = `Decrypted ${(payload.items || []).length} messages on this device.`;
+      }
+      if (previewList) {
+        previewList.textContent = "";
+        for (const item of (payload.items || []).slice(-10)) {
+          const li = document.createElement("li");
+          li.className = "list__row";
+          li.textContent = `${item.sender_display_name || "Member"}: ${item.text || "[Attachment]"}`;
+          previewList.appendChild(li);
+        }
+      }
+    } catch (_err) {
+      if (outSlot) outSlot.textContent = "Recovery key or backup file could not be verified.";
+    }
+  });
+}
+
+// S17: Export & Delete account
+const exportBtn = document.getElementById("export-data-btn");
+const deleteBtn = document.getElementById("delete-account-btn");
+const acctStatus = document.getElementById("account-lifecycle-status");
+
+exportBtn?.addEventListener("click", async () => {
+  try {
+    const res = await fetchWithStepUp("/v1/export", "POST");
+    if (!res.ok) {
+      if (acctStatus) acctStatus.textContent = res.body.error || "Export failed.";
+      return;
+    }
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(res.body, null, 2)], { type: "application/json" })
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "account-export.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    if (acctStatus) acctStatus.textContent = "Metadata export downloaded.";
+  } catch (err) {
+    if (acctStatus) acctStatus.textContent = err?.message || "Passkey confirmation cancelled.";
+  }
+});
+
+deleteBtn?.addEventListener("click", async () => {
+  const accId = deleteBtn.dataset.accountId;
+  try {
+    const res = await fetchWithStepUp(`/v1/accounts/${accId}`, "DELETE");
+    if (!res.ok) {
+      if (acctStatus) acctStatus.textContent = res.body.error || "Delete failed.";
+      return;
+    }
+    await idbClearHistory();
+    window.location.assign(res.body.redirect || "/signin");
+  } catch (err) {
+    if (acctStatus) acctStatus.textContent = err?.message || "Passkey confirmation cancelled.";
+  }
+});

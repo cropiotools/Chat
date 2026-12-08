@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% set active_nav = "settings" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page settings-page">
+  <header class="page__header">
+    <h1 class="fs-22">Export and delete</h1>
+    <p class="muted fs-13">Manage your account metadata and permanent account removal.</p>
+  </header>
+
+  <div id="account-lifecycle-status" class="fs-13" role="status" aria-live="polite"></div>
+
+  <section class="card card--stack">
+    <h2 class="fs-17">Export your data</h2>
+    <p class="fs-13 muted">Messages are not part of this file, because they are encrypted on your devices.</p>
+    <div>
+      <button id="export-data-btn" class="btn btn--outline" type="button">Download account export</button>
+    </div>
+  </section>
+
+  <section class="card card--stack">
+    <h2 class="fs-17">Delete account</h2>
+    <p class="note note--danger">
+      <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+      <span>Permanently delete your account, devices, and backups. Your partner keeps their own copy of the chat.</span>
+    </p>
+    <div>
+      <button id="delete-account-btn" class="btn btn--danger-solid" type="button" data-account-id="{{ account.id }}">Delete account</button>
+    </div>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/backup.js') }}"></script>
+{% endblock %}

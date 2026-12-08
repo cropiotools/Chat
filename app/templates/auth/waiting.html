@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="s01-stage">
+  <section class="authcard">
+    <div class="row">
+      <span class="pkicon"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg></span>
+      <h1 class="fs-22">Waiting for approval</h1>
+    </div>
+    <p class="fs-15 muted">Your request has been sent. You can close this page.</p>
+    <p class="note" role="status">
+      <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+      <span>Save your invite token. Once the owner approves your account, enroll your passkey using that same token.</span>
+    </p>
+    <div class="stack">
+      <a class="btn btn--primary btn--block" href="/enroll">Enroll passkey with token</a>
+      <a class="btn btn--outline btn--block" href="/signin">Back to sign in</a>
+    </div>
+  </section>
+</main>
+{% endblock %}

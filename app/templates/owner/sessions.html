@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% set active_nav = "sessions" %}
+{% block body %}
+{% include "owner/_shell.html" %}
+<div class="page owner-page">
+  <header class="page__header">
+    <p class="eyebrow">Owner</p>
+    <h1 class="fs-22">Sessions and security log</h1>
+    <p class="muted fs-13">Content-free operational view. No chat content is stored or displayed here.</p>
+  </header>
+
+  <div id="owner-feedback" class="error-slot" role="alert" aria-live="polite"></div>
+
+  <section class="card card--flush" aria-labelledby="s14-sessions">
+    <div class="card__head"><h2 id="s14-sessions">Active sessions</h2></div>
+    <table class="table" role="table">
+      <thead>
+        <tr role="row">
+          <th scope="col" role="columnheader">Device</th>
+          <th scope="col" role="columnheader">Last seen</th>
+          <th scope="col" role="columnheader">Idle expires</th>
+          <th scope="col" role="columnheader"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for sess in sessions %}
+        <tr role="row">
+          <td role="cell" data-th="Device">
+            <span class="mono">{{ sess.device_id }}</span>
+            {% if sess.id_hash == current_session.id_hash %}
+            <span class="tag">This one</span>
+            {% endif %}
+          </td>
+          <td role="cell" data-th="Last seen">{{ sess.last_seen_at.strftime('%Y-%m-%d %H:%M UTC') }}</td>
+          <td role="cell" data-th="Idle expires">{{ sess.idle_expires_at.strftime('%Y-%m-%d %H:%M UTC') }}</td>
+          <td role="cell" data-th="Actions">
+            <button class="btn btn--danger" type="button" data-owner-action="revoke-session" data-session-ref="{{ sess.id_hash[:12].hex() }}">End session</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card card--flush" aria-labelledby="s14-log">
+    <div class="card__head"><h2 id="s14-log">Security log</h2></div>
+    <ul class="list">
+      {% for ev in events %}
+      <li class="list__row log-row">
+        <span class="log-row__main">
+          <span class="w600">{{ ev.event_type }}</span>
+          <span class="log-row__meta">{{ ev.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</span>
+        </span>
+        <span class="badge {% if ev.outcome == 'success' %}badge--ok{% elif ev.outcome == 'denied' %}badge--warn{% else %}badge--danger{% endif %}">{{ ev.outcome }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% include "owner/_shell_end.html" %}
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/owner.js') }}"></script>
+{% endblock %}

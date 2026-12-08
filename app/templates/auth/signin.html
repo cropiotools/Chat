@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="auth">
+  <section class="auth__panel">
+    <div class="auth__brand">
+      <span class="brandmark"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
+      <span>Duet</span>
+    </div>
+    <h1 class="auth__headline">A private room for two people.</h1>
+    <div class="auth__points">
+      <div class="point">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+        <span>
+          <span class="point__title">End-to-end encrypted</span>
+          <span class="point__desc">Messages are encrypted on your device. Only the two of you can read them.</span>
+        </span>
+      </div>
+      <div class="point">
+        <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+        <span>
+          <span class="point__title">Verified once, together</span>
+          <span class="point__desc">You confirm each other&rsquo;s keys in person or on a trusted call.</span>
+        </span>
+      </div>
+      <div class="point">
+        <svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg>
+        <span>
+          <span class="point__title">Approved devices only</span>
+          <span class="point__desc">Sign in from devices you approve, and lock the room any time.</span>
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <section class="auth__stage">
+    <h2 class="visually-hidden">Sign in</h2>
+    <div class="authcard">
+      <nav class="authtabs" aria-label="Authentication">
+        <a class="authtabs__link" href="/signin" aria-current="page">Sign in</a>
+        <a class="authtabs__link" href="/join">Join with invite</a>
+      </nav>
+
+      {% if initial_state == "expired" %}
+      <p class="note note--warn" role="alert">
+        <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+        <span><b>Signed out automatically.</b> Your session ended after 30 minutes of inactivity. Nothing was lost.</span>
+      </p>
+      {% endif %}
+
+      <form id="signin-form" class="stack" novalidate>
+        <div class="field">
+          <label for="signin-name">Your name</label>
+          <input class="input" id="signin-name" name="display_name" autocomplete="username" minlength="3" maxlength="32" required>
+        </div>
+
+        <div id="signin-error" class="error-slot" role="alert" aria-live="polite"></div>
+
+        <button id="signin-btn" class="btn btn--primary btn--block" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+          <span>Sign in with passkey</span>
+        </button>
+
+        <p class="hint">Your passkey and this device must both be approved.</p>
+        <p class="fs-13"><a href="/enroll">First time? Enroll passkey with token</a></p>
+        <p class="fs-13"><a href="/restore">Use a recovery key instead</a></p>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/auth.js') }}"></script>
+{% endblock %}

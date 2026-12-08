@@ -1,39 +1,31 @@
 # Project state
 
-Last updated: 2026-12-04
-Current phase: 0 (audit and decisions). Next: 1A (login first).
-Branch: (agent fills this in)
+Last updated: 2026-12-07
+Current phase: Phases 1A, 1B, 2, 3, and 4 built & backend/crypto-verified on PostgreSQL 18; ready for Phase 5 (`/review-ui`, hardening, pen-test).
+Branch: `login-first` (branched from `main`)
 
-## Done (design and planning only; no application code yet)
-- PRD v1.1 (requirements FR-01 to FR-19, workflows W1 to W8, threat model, roadmap).
-- `schema.sql` (PostgreSQL reference schema).
-- Design system (`docs/design/design-system.css`, `foundations.html`), reviewed and corrected (see `docs/design/REVIEW.md`).
-- Screens S01 to S19 as HTML mockups (light and dark, 38 pages), reviewed with automated checks at 390, 820 and 1440 px.
-- Requirements and workflows document with screen traceability and gaps G1 to G4.
-- `README.md` (project overview) and this `.agent` pack (rules, memory, workflows).
+## Done
+- **Phase 1A & 1B:** Root `venv/` (Python 3.11.9, pinned deps, `pip-audit` clean), `wsgi.py` Waitress entrypoint, 13 SQLAlchemy models, Alembic migrations (`0001_initial_schema`, `0002_disappearing_messages`), central `@require_auth`, uniform 404, strict headers, Signed Entry Token gate, server-side `__Host-sid` sessions (rotation + step-up), `flask create-owner` & `purge-expired`, passkeys (`/enroll`, `/signin`), invite join (`/join`, `/waiting`), and Owner Control Panel (`S12`, `S13`, `S14`).
+- **Phase 2 (E2EE Messaging & Discreet Mode):** Vendored `libsodium-wrappers@0.8.4` (`ISC`) in `app/static/vendor/sodium/`, `crypto.js` (Ed25519/X25519 + XChaCha20-Poly1305 padded fan-out envelopes + encrypted IndexedDB cache), signed `device_lists` (`FR-07`), prekeys/key-bundles, `/v1/messages` & `/v1/receipts`, Socket.IO `/v1/realtime`, and screens `S06` (`chat.html`), `S07` (`verify.html`), `S08` (`lock.html`), `S09` (`panic.html`, `Esc` twice), `S15` (`settings/index.html`), `S18` (`states/state.html`).
+- **Phase 3 (Device Trust):** 2nd-device paired login -> `/devices/add` (`S11`, 2-min 6-digit code) -> `/devices` (`S10`, step-up approve & revoke), plus `/v1/sessions` & session revocation (`O-03`).
+- **Phase 4 (Files, Backups, Lifecycle):** Chunked AEAD attachments (`app/attachments/`, 100 MB DB/server cap, `G4` error states), encrypted cloud backups + 24-word recovery key (`S16` `/settings/recovery`, `S16b` `/restore`), disappearing messages (`0002_disappearing_messages.py`, `0/1h/1d/7d`, `G1`), and step-up metadata export & self-delete (`S17` `/settings/account`).
+- **Tests:** 22/22 `pytest` tests passed in 10.82s against PostgreSQL 18 (`messenger_test`), Node.js ESM `crypto.js` suite passed (`NODE_CRYPTO_JS_ALL_OK`), `bandit -r app wsgi.py -q` exited 0.
 
-## In progress
-- Nothing yet. No code has been written or audited.
+## In progress / Pending verification
+- Phase 5: Install Playwright browser (`playwright install chromium`) and run `/review-ui` across 390, 820, 1440 px (light & dark) on `S01`–`S18` + `S16b`.
+- Add automated Socket.IO `/v1/realtime` connect/disconnect test (`M-05`).
+- Owner confirmation on pending items in `DECISIONS.md` (hosting, domain, `S17` owner-delete room rule).
 
-## Known gaps (design)
-- S16b, the S15 disappearing-messages row, the rate-limit state and the attachment error states exist only in the overview poster; HTML mockups are not built yet.
-- `schema.sql` lacks `conversations.disappear_after_seconds`, `call_sessions` (Phase 7) and push subscription storage.
-- Mockups use CSS-only state pickers and demo data (review scaffolding).
-- The shared stylesheet for the screens was reconstructed during review (`docs/design/build/shared_extra.css`); the original was missing.
-
-## Known issues in the owner's existing project (severity, file)
-- To be found by `/audit-existing-code` (the existing code has not been seen yet).
-
-## Do-not-break list (every EXISTING row in FEATURES.md, plus)
-- Existing user can sign in
-- Existing messaging page can send and receive
-- Register page keeps working (as invite-join, after approval)
-- Logout works
-
-## Where things live
-- Overview: `README.md`. Rules: `.agent/rules/`. Registries: `.agent/memory/FEATURES.md`, `SCREENS.md`.
-- Design: `docs/design/`. Schema: `schema.sql`. Application code: `app/` (not created yet).
+## Do-not-break list
+- Uniform 404 for unauthenticated/unapproved/revoked requests
+- Two-account DB invariant (`accounts_one_per_role`)
+- Server-only ciphertext/metadata storage (never plaintext messages, files, keys, or recovery phrases)
+- Owner panel never shows chat content
+- `lock` / `panic` / `404` show zero product or person names
 
 ## Environment
-Python version, how to run, how to run tests, database name and host (no passwords):
-(agent fills this in after the audit)
+- Python 3.11.9 in `venv/` (`.\venv\Scripts\python.exe`)
+- PostgreSQL 18.0 (`messenger` dev DB, `messenger_test` test DB)
+- Run migrations: `.\venv\Scripts\flask.exe --app app db upgrade`
+- Run tests: `$env:TEST_DATABASE_URL = ...; .\venv\Scripts\python.exe -m pytest -v`
+- Run server: `.\venv\Scripts\python.exe wsgi.py`
