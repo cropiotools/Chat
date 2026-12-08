@@ -76,9 +76,10 @@ def register_cli(app: Flask) -> None:
         )
         db.session.commit()
 
+        origin = str(app.config.get("WEBAUTHN_ORIGIN") or "http://localhost:5000").rstrip("/")
         click.echo(f"Owner account created: {owner.id}")
         click.echo(f"One-time bootstrap token (shown once): {raw_token}")
-        click.echo(f"Enroll passkey at: http://localhost:5000/enroll?token={raw_token}")
+        click.echo(f"Enroll passkey at: {origin}/enroll?token={raw_token}")
 
     @app.cli.command("purge-expired")
     def purge_expired_command() -> None:
