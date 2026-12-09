@@ -51,7 +51,7 @@ CREATE TABLE devices (
   public_identity_key   bytea NOT NULL,
   public_device_key     bytea NOT NULL,
   state                 device_state NOT NULL DEFAULT 'pending',
-  enrollment_method     text NOT NULL CHECK (enrollment_method IN ('first_device_verified','paired')),
+  enrollment_method     text NOT NULL CHECK (enrollment_method IN ('first_device_verified','paired','passphrase')),
   approved_by_device_id uuid REFERENCES devices(id),
   created_at            timestamptz NOT NULL DEFAULT now(),
   revoked_at            timestamptz
@@ -120,14 +120,25 @@ CREATE TABLE attachments (
 );
 
 CREATE TABLE backup_versions (
-  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  account_id             uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  device_id              uuid NOT NULL REFERENCES devices(id),
+  id                      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id              uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  device_id               uuid NOT NULL REFERENCES devices(id),
   encrypted_blob_location text NOT NULL,
-  version                integer NOT NULL,
-  ciphertext_digest      bytea NOT NULL,
-  created_at             timestamptz NOT NULL DEFAULT now(),
+  kind                    text NOT NULL DEFAULT 'manual' CHECK (kind IN ('manual','vault')),
+  ciphertext_blob         bytea,
+  version                 integer NOT NULL,
+  ciphertext_digest       bytea NOT NULL,
+  created_at              timestamptz NOT NULL DEFAULT now(),
   UNIQUE (account_id, version)
+);
+
+CREATE TABLE account_vaults (
+  account_id      uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  kdf_salt        bytea NOT NULL,
+  auth_salt       bytea NOT NULL,
+  auth_hash       bytea NOT NULL,
+  encrypted_vault bytea NOT NULL,
+  updated_at      timestamptz NOT NULL DEFAULT now()
 );
 
 -- ---------- server-side sessions: only the hash of the cookie value is stored ----------

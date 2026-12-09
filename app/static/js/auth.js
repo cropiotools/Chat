@@ -1,7 +1,14 @@
 // Phase 1A Auth ES module: Passkey enrollment, Sign in, Join, Setup, Sign out.
 // Renders all messages with textContent only; stores keys in IndexedDB (never web storage).
 
-import { ensureE2EEKeys, idbGet, idbSet } from "./crypto.js";
+import {
+  decryptAccountVault,
+  deriveVaultSecrets,
+  ensureE2EEKeys,
+  fromB64u,
+  idbGet,
+  idbSet,
+} from "./crypto.js";
 
 function showMessage(slot, text, isError = true) {
   if (!slot) return;
@@ -300,6 +307,102 @@ if (signinForm) {
           err && err.message ? err.message : "Passkey sign-in was cancelled or could not be verified."
         );
       }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+const togglePassphraseBtn = document.getElementById("toggle-passphrase-btn");
+const backToPasskeyBtn = document.getElementById("back-to-passkey-btn");
+const passphraseForm = document.getElementById("passphrase-form");
+if (togglePassphraseBtn && passphraseForm && signinForm) {
+  togglePassphraseBtn.addEventListener("click", () => {
+    const typedName = document.getElementById("signin-name")?.value.trim() || "";
+    const ppName = document.getElementById("passphrase-name");
+    if (ppName && typedName && !ppName.value) ppName.value = typedName;
+    signinForm.classList.add("is-hidden");
+    passphraseForm.classList.remove("is-hidden");
+    (typedName ? document.getElementById("passphrase-secret") : ppName)?.focus();
+  });
+  backToPasskeyBtn?.addEventListener("click", () => {
+    passphraseForm.classList.add("is-hidden");
+    signinForm.classList.remove("is-hidden");
+  });
+  passphraseForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errSlot = document.getElementById("passphrase-error");
+    const btn = document.getElementById("passphrase-btn");
+    const name = document.getElementById("passphrase-name").value.trim();
+    const passphrase = document.getElementById("passphrase-secret").value;
+    showMessage(errSlot, "");
+    if (!name || passphrase.length < 12) {
+      showMessage(errSlot, "Enter your name and master passphrase (at least 12 characters).");
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const devRec = await getOrCreateDeviceKeyRecord();
+      const normName = name.toLowerCase();
+      if (devRec.deviceId && devRec.accountName && devRec.accountName !== normName) {
+        devRec.deviceId = null;
+        devRec.accountName = null;
+        await idbSet("device", "current", devRec);
+      }
+      const pResp = await fetch("/v1/auth/passphrase/params", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ display_name: name }),
+      });
+      const pBody = await pResp.json().catch(() => ({}));
+      if (!pResp.ok) {
+        throw new Error(
+          pResp.status === 429
+            ? "Too many attempts. Try again in 5 minutes."
+            : pBody.error || "Sign-in failed."
+        );
+      }
+      const { authProofB64, vaultKey } = await deriveVaultSecrets(
+        passphrase,
+        fromB64u(pBody.kdf_salt)
+      );
+      const challengeBuf = b64uToBuf(pBody.challenge);
+      const deviceSigB64 = await signChallengeWithDeviceKey(devRec, challengeBuf);
+      const payload = {
+        challenge_id: pBody.challenge_id,
+        auth_proof: authProofB64,
+        device_signature: deviceSigB64,
+      };
+      if (devRec.deviceId) {
+        payload.device_id = devRec.deviceId;
+      } else {
+        payload.public_identity_key = devRec.identityPubB64;
+        payload.public_device_key = devRec.publicKeyB64;
+      }
+      const lResp = await fetch("/v1/auth/passphrase", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const lBody = await lResp.json().catch(() => ({}));
+      if (!lResp.ok) {
+        if (lResp.status === 401 && payload.device_id) {
+          devRec.deviceId = null;
+          devRec.accountName = null;
+          await idbSet("device", "current", devRec);
+          throw new Error("Saved device link was reset. Click Unlock vault & sign in again.");
+        }
+        throw new Error(lBody.error || "We could not sign you in.");
+      }
+      const unwrapped = await decryptAccountVault(vaultKey, lBody.encrypted_vault);
+      devRec.deviceId = lBody.device_id;
+      devRec.accountName = normName;
+      devRec.identityPubB64 = unwrapped.identityPub;
+      await idbSet("device", "current", devRec);
+      await idbSet("prefs", "vault_id_pub", unwrapped.identityPub);
+      window.location.assign(lBody.redirect || "/chat");
+    } catch (err) {
+      showMessage(errSlot, err && err.message ? err.message : "Could not unlock vault.");
     } finally {
       btn.disabled = false;
     }

@@ -517,3 +517,114 @@ export function randomFileKey() {
   return crypto.getRandomValues(new Uint8Array(32));
 }
 
+async function encryptJsonWithKey(keyBytes, payloadObj) {
+  await sodium.ready;
+  const nonce = sodium.randombytes_buf(sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
+  const plain = new TextEncoder().encode(JSON.stringify(payloadObj));
+  const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain, null, null, nonce, keyBytes);
+  const blob = new Uint8Array(nonce.length + ct.length);
+  blob.set(nonce, 0);
+  blob.set(ct, nonce.length);
+  const digestBuf = await crypto.subtle.digest("SHA-256", blob);
+  return {
+    encryptedBlobB64: toB64u(blob),
+    ciphertextDigestB64: toB64u(new Uint8Array(digestBuf)),
+  };
+}
+
+async function decryptJsonWithKey(keyBytes, encryptedBlobB64) {
+  await sodium.ready;
+  const blob = fromB64u(encryptedBlobB64);
+  const nonceLen = sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
+  if (blob.length < nonceLen + 16) throw new Error("Invalid encrypted payload.");
+  const nonce = blob.slice(0, nonceLen);
+  const ct = blob.slice(nonceLen);
+  const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, ct, null, nonce, keyBytes);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+export async function deriveVaultSecrets(passphrase, kdfSaltBytes) {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(passphrase),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const masterBits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: kdfSaltBytes, iterations: 310000, hash: "SHA-256" },
+    baseKey,
+    256
+  );
+  const hkdfKey = await crypto.subtle.importKey("raw", masterBits, "HKDF", false, ["deriveBits"]);
+  const authBits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: kdfSaltBytes, info: enc.encode("duet-auth-v1") },
+    hkdfKey,
+    256
+  );
+  const vaultBits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: kdfSaltBytes, info: enc.encode("duet-vault-v1") },
+    hkdfKey,
+    256
+  );
+  return {
+    authProofB64: toB64u(new Uint8Array(authBits)),
+    vaultKey: new Uint8Array(vaultBits),
+  };
+}
+
+export async function encryptAccountVault(passphrase) {
+  await sodium.ready;
+  const state = await ensureE2EEKeys();
+  const kdfSalt = sodium.randombytes_buf(16);
+  const { authProofB64, vaultKey } = await deriveVaultSecrets(passphrase, kdfSalt);
+  const { encryptedBlobB64 } = await encryptJsonWithKey(vaultKey, {
+    v: 1,
+    identityPub: state.identityPub,
+    identityPriv: state.identityPriv,
+    spkPub: state.spkPub,
+    spkPriv: state.spkPriv,
+    spkSig: state.spkSig,
+    otpks: state.otpks,
+    localKey: state.localKey,
+  });
+  return {
+    kdf_salt: toB64u(kdfSalt),
+    auth_proof: authProofB64,
+    encrypted_vault: encryptedBlobB64,
+    identityPub: state.identityPub,
+  };
+}
+
+export async function decryptAccountVault(vaultKeyBytes, encryptedVaultB64) {
+  await sodium.ready;
+  const parsed = await decryptJsonWithKey(vaultKeyBytes, encryptedVaultB64);
+  if (!parsed || !parsed.identityPub || !parsed.identityPriv || !parsed.localKey) {
+    throw new Error("Invalid vault payload.");
+  }
+  sodium.crypto_sign_ed25519_pk_to_curve25519(fromB64u(parsed.identityPub));
+  const nextState = {
+    identityPub: parsed.identityPub,
+    identityPriv: parsed.identityPriv,
+    spkPub: parsed.spkPub,
+    spkPriv: parsed.spkPriv,
+    spkSig: parsed.spkSig,
+    otpks: parsed.otpks || [],
+    localKey: parsed.localKey,
+    uploaded: false,
+  };
+  await idbSet("e2ee", "identity", nextState);
+  return nextState;
+}
+
+export async function encryptWithLocalKey(historyItems) {
+  const state = await ensureE2EEKeys();
+  return encryptJsonWithKey(fromB64u(state.localKey), { v: 1, items: historyItems });
+}
+
+export async function decryptWithLocalKey(encryptedBlobB64) {
+  const state = await ensureE2EEKeys();
+  return decryptJsonWithKey(fromB64u(state.localKey), encryptedBlobB64);
+}
+

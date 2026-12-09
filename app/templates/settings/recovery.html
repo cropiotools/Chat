@@ -5,8 +5,34 @@
 <div class="page settings-page">
   <header class="page__header">
     <h1 class="fs-22">Recovery and backup</h1>
-    <p class="muted fs-13">Your recovery key is never sent to the server. Without a recovery key, history cannot be restored if all devices are lost.</p>
+    <p class="muted fs-13">Your recovery key and master passphrase never leave your browser. Without them, history cannot be restored if all devices are lost.</p>
   </header>
+
+  <section class="card card--stack" aria-labelledby="s16-vault">
+    <div class="row row--between">
+      <h2 id="s16-vault" class="fs-17">Cloud Key Vault (office / any-device login)</h2>
+      <span id="vault-badge" class="badge {% if has_vault %}badge--ok{% else %}badge--warn{% endif %}">
+        {{ 'Configured' if has_vault else 'Not set up' }}
+      </span>
+    </div>
+    <p class="fs-13 muted">Set one strong passphrase (12+ characters) to encrypt your keys in PostgreSQL. Lets you sign in on any PC or phone without Google, phone QR, or Windows Hello, and auto-loads all chats. Sensitive owner actions stay Passkey-only.</p>
+    <form id="vault-passphrase-form" class="stack" novalidate>
+      <div class="field">
+        <label for="vault-passphrase">Master passphrase (12+ characters)</label>
+        <input id="vault-passphrase" class="input" type="password" minlength="12" autocomplete="new-password" required>
+      </div>
+      <div class="field">
+        <label for="vault-passphrase-confirm">Confirm master passphrase</label>
+        <input id="vault-passphrase-confirm" class="input" type="password" minlength="12" autocomplete="new-password" required>
+      </div>
+      <div id="vault-status" class="fs-13" role="status" aria-live="polite"></div>
+      <div class="row">
+        <button id="vault-save-btn" class="btn btn--primary" type="submit">
+          {% if has_vault %}Update Vault &amp; Passphrase{% else %}Save Vault &amp; Passphrase{% endif %}
+        </button>
+      </div>
+    </form>
+  </section>
 
   <section class="card card--stack">
     <h2 class="fs-17">Encrypted cloud backup</h2>

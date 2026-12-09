@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
+import secrets
 import uuid
 from datetime import datetime, timezone
 
@@ -32,7 +35,7 @@ from webauthn.helpers.structs import (
 )
 
 from app.extensions import db, limiter
-from app.models.account import Account, Credential, Invitation
+from app.models.account import Account, AccountVault, Credential, Invitation
 from app.models.device import Device
 from app.security.audit import log_audit_event
 from app.security.challenges import consume_challenge, issue_challenge
@@ -96,6 +99,60 @@ def _verify_device_signature(public_device_key: bytes, challenge: bytes, sig_b64
         return False
     except (BadSignatureError, InvalidSignature, ValueError, Exception):
         return False
+
+
+def _scrypt_digest(secret_bytes: bytes, salt: bytes) -> bytes:
+    return hashlib.scrypt(secret_bytes, salt=salt, n=16384, r=8, p=1, dklen=64)
+
+
+def _verify_or_bind_device(
+    acc: Account,
+    data: dict,
+    expected_challenge: bytes,
+    *,
+    new_device_state: str = "pending",
+    new_device_method: str | None = None,
+) -> tuple[Device | None, str | None]:
+    """Verify existing device signature or register a new device using the same challenge."""
+    device_id_str = data.get("device_id")
+    device_sig_b64 = data.get("device_signature")
+    if device_id_str:
+        try:
+            device = db.session.get(Device, uuid.UUID(device_id_str))
+        except ValueError:
+            device = None
+        if device is None or device.account_id != acc.id or device.state == "revoked":
+            return None, "device_invalid"
+        if not _verify_device_signature(device.public_device_key, expected_challenge, device_sig_b64):
+            return None, "device_sig_invalid"
+        return device, None
+
+    has_any_device = db.session.scalar(
+        select(Device.id).where(Device.account_id == acc.id, Device.state != "revoked")
+    )
+    pub_id_b64 = data.get("public_identity_key")
+    pub_dev_b64 = data.get("public_device_key")
+    if not pub_id_b64 or not pub_dev_b64:
+        return None, "device_keys_missing"
+    try:
+        pub_id = _b64u_decode(pub_id_b64)
+        pub_dev = _b64u_decode(pub_dev_b64)
+    except Exception:
+        return None, "device_keys_invalid"
+    if not _verify_device_signature(pub_dev, expected_challenge, device_sig_b64):
+        return None, "device_sig_invalid"
+
+    method = new_device_method or ("first_device_verified" if has_any_device is None else "paired")
+    device = Device(
+        account_id=acc.id,
+        public_identity_key=pub_id,
+        public_device_key=pub_dev,
+        state=new_device_state,
+        enrollment_method=method,
+    )
+    db.session.add(device)
+    db.session.flush()
+    return device, None
 
 
 def _validate_enrollment_token(raw_token: str | None) -> tuple[Invitation | None, Account | None]:
@@ -401,47 +458,16 @@ def login():
         return jsonify(generic_err), 401
 
     # Device binding check (FR-06): verify Ed25519 signature over the same server challenge.
-    device_id_str = data.get("device_id")
-    device_sig_b64 = data.get("device_signature")
-    device: Device | None = None
-
-    if device_id_str:
-        try:
-            device = db.session.get(Device, uuid.UUID(device_id_str))
-        except ValueError:
-            device = None
-        if device is None or device.account_id != acc.id or device.state == "revoked":
-            log_audit_event("login_failed", "failure", actor_account_id=acc.id, meta={"reason": "device_invalid"}, commit=True)
-            return jsonify(generic_err), 401
-        if not _verify_device_signature(device.public_device_key, expected_challenge, device_sig_b64):
-            log_audit_event("login_failed", "failure", actor_account_id=acc.id, meta={"reason": "device_sig_invalid"}, commit=True)
-            return jsonify(generic_err), 401
-    else:
-        # New device enrollment: first device OR paired 2nd+ device (pending until approved).
-        has_any_device = db.session.scalar(
-            select(Device.id).where(Device.account_id == acc.id, Device.state != "revoked")
+    device, dev_err = _verify_or_bind_device(acc, data, expected_challenge)
+    if device is None:
+        log_audit_event(
+            "login_failed",
+            "failure",
+            actor_account_id=acc.id,
+            meta={"reason": dev_err or "device_invalid"},
+            commit=True,
         )
-        pub_id_b64 = data.get("public_identity_key")
-        pub_dev_b64 = data.get("public_device_key")
-        if not pub_id_b64 or not pub_dev_b64:
-            return jsonify(generic_err), 401
-        try:
-            pub_id = _b64u_decode(pub_id_b64)
-            pub_dev = _b64u_decode(pub_dev_b64)
-        except Exception:
-            return jsonify(generic_err), 401
-        if not _verify_device_signature(pub_dev, expected_challenge, device_sig_b64):
-            return jsonify(generic_err), 401
-        method = "first_device_verified" if has_any_device is None else "paired"
-        device = Device(
-            account_id=acc.id,
-            public_identity_key=pub_id,
-            public_device_key=pub_dev,
-            state="pending",
-            enrollment_method=method,
-        )
-        db.session.add(device)
-        db.session.flush()
+        return jsonify(generic_err), 401
 
     cred.sign_count = verified.new_sign_count
     cred.last_used_at = datetime.now(timezone.utc)
@@ -615,3 +641,188 @@ def step_up_verify():
     record_step_up(g.current_account.id, g.current_session)
     db.session.commit()
     return jsonify({"ok": True}), 200
+
+
+@auth_bp.get("/v1/vault")
+@require_auth(require_trusted_device=True)
+def get_account_vault():
+    """Return the caller's client-encrypted key vault (never contains plain passphrase)."""
+    vault = db.session.get(AccountVault, g.current_account.id)
+    if vault is None:
+        return jsonify({"vault": None}), 200
+    return jsonify(
+        {
+            "vault": {
+                "kdf_salt": _b64u_encode(vault.kdf_salt),
+                "encrypted_vault": _b64u_encode(vault.encrypted_vault),
+                "updated_at": _as_utc(vault.updated_at).isoformat(),
+            }
+        }
+    ), 200
+
+
+@auth_bp.post("/v1/vault")
+@require_auth(require_trusted_device=True, require_step_up=True)
+@limiter.limit("10 per 5 minutes")
+def save_account_vault():
+    """Create or rotate the account's HKDF-split login verifier + encrypted E2EE vault."""
+    data = request.get_json(silent=True) or {}
+    try:
+        kdf_salt = _b64u_decode(data.get("kdf_salt") or "")
+        auth_proof = _b64u_decode(data.get("auth_proof") or "")
+        encrypted_vault = _b64u_decode(data.get("encrypted_vault") or "")
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid vault encoding."}), 400
+
+    if len(kdf_salt) != 16 or len(auth_proof) != 32 or not (32 <= len(encrypted_vault) <= 65_536):
+        return jsonify({"error": "Invalid vault parameters."}), 400
+
+    auth_salt = secrets.token_bytes(16)
+    auth_hash = _scrypt_digest(auth_proof, auth_salt)
+    now = datetime.now(timezone.utc)
+    vault = db.session.get(AccountVault, g.current_account.id)
+    if vault is None:
+        vault = AccountVault(
+            account_id=g.current_account.id,
+            kdf_salt=kdf_salt,
+            auth_salt=auth_salt,
+            auth_hash=auth_hash,
+            encrypted_vault=encrypted_vault,
+            updated_at=now,
+        )
+        db.session.add(vault)
+    else:
+        vault.kdf_salt = kdf_salt
+        vault.auth_salt = auth_salt
+        vault.auth_hash = auth_hash
+        vault.encrypted_vault = encrypted_vault
+        vault.updated_at = now
+
+    log_audit_event("account_vault_saved", "success", actor_account_id=g.current_account.id)
+    db.session.commit()
+    return jsonify({"ok": True}), 201
+
+
+@auth_bp.post("/v1/auth/passphrase/params")
+@limiter.limit("20 per 5 minutes")
+def passphrase_login_params():
+    """Return KDF salt and challenge for passphrase sign-in without user enumeration."""
+    if not has_valid_entry_gate():
+        return uniform_404()
+    data = request.get_json(silent=True) or {}
+    display_name = (data.get("display_name") or "").strip()
+
+    acc = None
+    vault = None
+    if display_name:
+        acc = db.session.scalar(
+            select(Account).where(
+                func.lower(Account.display_name) == display_name.lower(),
+                Account.status == "approved",
+            )
+        )
+        if acc is not None:
+            vault = db.session.get(AccountVault, acc.id)
+
+    if acc is not None and vault is not None:
+        salt = vault.kdf_salt
+        acc_id_str = str(acc.id)
+    else:
+        secret = str(current_app.config.get("SECRET_KEY", "")).encode("utf-8")
+        salt = hmac.new(secret, f"fake-kdf:{display_name.lower()}".encode("utf-8"), hashlib.sha256).digest()[:16]
+        acc_id_str = None
+
+    challenge_raw = secrets.token_bytes(32)
+    challenge_id, _ = issue_challenge(
+        "passphrase_login",
+        {"account_id": acc_id_str, "challenge_b64": _b64u_encode(challenge_raw)},
+        ttl_seconds=120,
+    )
+    return jsonify(
+        {
+            "challenge_id": challenge_id,
+            "challenge": _b64u_encode(challenge_raw),
+            "kdf_salt": _b64u_encode(salt),
+        }
+    ), 200
+
+
+@auth_bp.post("/v1/auth/passphrase")
+@limiter.limit("5 per 5 minutes")
+def passphrase_login():
+    """Sign in via HKDF auth_proof (Office/any-device chat) and return encrypted key vault."""
+    if not has_valid_entry_gate():
+        return uniform_404()
+    data = request.get_json(silent=True) or {}
+    generic_err = {"error": "We could not sign you in. Check your name and passphrase."}
+
+    chg = consume_challenge("passphrase_login", data.get("challenge_id"))
+    if chg is None:
+        return jsonify(generic_err), 401
+    _chg_bytes, payload = chg
+
+    try:
+        auth_proof = _b64u_decode(data.get("auth_proof") or "")
+    except Exception:
+        auth_proof = b""
+    if len(auth_proof) != 32:
+        # Constant-time work even on malformed auth_proof.
+        _scrypt_digest(b"\x00" * 32, b"\x00" * 16)
+        return jsonify(generic_err), 401
+
+    acc_id = payload.get("account_id")
+    acc = db.session.get(Account, uuid.UUID(acc_id)) if acc_id else None
+    vault = db.session.get(AccountVault, acc.id) if (acc is not None and acc.status == "approved") else None
+
+    if acc is None or vault is None:
+        _scrypt_digest(auth_proof, b"\x00" * 16)
+        log_audit_event("passphrase_login_failed", "failure", meta={"reason": "invalid_or_missing_vault"}, commit=True)
+        return jsonify(generic_err), 401
+
+    computed_hash = _scrypt_digest(auth_proof, vault.auth_salt)
+    if not secrets.compare_digest(computed_hash, vault.auth_hash):
+        log_audit_event("passphrase_login_failed", "failure", actor_account_id=acc.id, meta={"reason": "bad_proof"}, commit=True)
+        return jsonify(generic_err), 401
+
+    expected_challenge = _b64u_decode(payload["challenge_b64"])
+    device, dev_err = _verify_or_bind_device(
+        acc,
+        data,
+        expected_challenge,
+        new_device_state="trusted",
+        new_device_method="passphrase",
+    )
+    if device is None:
+        log_audit_event(
+            "passphrase_login_failed",
+            "failure",
+            actor_account_id=acc.id,
+            meta={"reason": dev_err or "device_invalid"},
+            commit=True,
+        )
+        return jsonify(generic_err), 401
+
+    raw_sid, raw_csrf, _sess = create_server_session(acc.id, device.id)
+    log_audit_event(
+        "passphrase_login_success",
+        "success",
+        actor_account_id=acc.id,
+        meta={"device_id": str(device.id), "method": "passphrase"},
+    )
+    db.session.commit()
+
+    resp = make_response(
+        jsonify(
+            {
+                "ok": True,
+                "redirect": "/chat",
+                "device_id": str(device.id),
+                "device_state": device.state,
+                "csrf_token": raw_csrf,
+                "encrypted_vault": _b64u_encode(vault.encrypted_vault),
+            }
+        ),
+        200,
+    )
+    set_session_cookie(resp, raw_sid)
+    return resp

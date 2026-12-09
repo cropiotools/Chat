@@ -12,6 +12,7 @@ from flask import Blueprint, current_app, g, jsonify, make_response, render_temp
 from sqlalchemy import select
 
 from app.extensions import db
+from app.models.account import AccountVault, Credential
 from app.models.device import Device
 from app.models.messaging import BackupVersion, ConversationMember
 from app.models.security import SecurityAuditEvent, Session
@@ -48,12 +49,17 @@ def _as_utc(dt: datetime) -> datetime:
 def recovery_page():
     latest = db.session.scalar(
         select(BackupVersion)
-        .where(BackupVersion.account_id == g.current_account.id)
+        .where(
+            BackupVersion.account_id == g.current_account.id,
+            BackupVersion.kind == "manual",
+        )
         .order_by(BackupVersion.version.desc())
     )
+    has_vault = db.session.get(AccountVault, g.current_account.id) is not None
     return render_template(
         "settings/recovery.html",
         account=g.current_account,
+        has_vault=has_vault,
         latest_backup=(
             {
                 "version": latest.version,
@@ -89,10 +95,13 @@ def export_delete_page():
 @backups_bp.post("/v1/backups")
 @require_auth(require_trusted_device=True)
 def upload_backup():
-    """Store an encrypted backup blob; server never receives recovery key."""
+    """Store an encrypted backup blob in PostgreSQL; server never receives decryption keys."""
     data = request.get_json(silent=True) or {}
     blob_b64 = data.get("encrypted_blob") or ""
     digest_b64 = data.get("ciphertext_digest") or ""
+    kind = (data.get("kind") or "manual").strip().lower()
+    if kind not in ("manual", "vault"):
+        return jsonify({"error": "Invalid backup kind."}), 400
     if not blob_b64 or not digest_b64:
         return jsonify({"error": "Invalid backup payload."}), 400
 
@@ -113,47 +122,72 @@ def upload_backup():
         .order_by(BackupVersion.version.desc())
     )
     next_ver = 1 if latest is None else latest.version + 1
-    filename = f"v{next_ver}.bin"
-    (_backup_dir(g.current_account.id) / filename).write_bytes(blob_bytes)
 
     row = BackupVersion(
         account_id=g.current_account.id,
         device_id=g.current_device.id,
-        encrypted_blob_location=filename,
+        encrypted_blob_location="db",
+        kind=kind,
+        ciphertext_blob=blob_bytes,
         version=next_ver,
         ciphertext_digest=digest_bytes,
     )
     db.session.add(row)
+    db.session.flush()
+
+    if kind == "vault":
+        # Keep only the latest 3 auto-synced vault snapshots per account to bound DB size.
+        old_vaults = db.session.scalars(
+            select(BackupVersion)
+            .where(
+                BackupVersion.account_id == g.current_account.id,
+                BackupVersion.kind == "vault",
+            )
+            .order_by(BackupVersion.version.desc())
+            .offset(3)
+        ).all()
+        for old_row in old_vaults:
+            db.session.delete(old_row)
+
     log_audit_event(
-        "backup_created",
+        "backup_created" if kind == "manual" else "vault_backup_synced",
         "success",
         actor_account_id=g.current_account.id,
-        meta={"version": next_ver},
+        meta={"version": next_ver, "kind": kind},
     )
     db.session.commit()
-    return jsonify({"ok": True, "version": next_ver}), 201
+    return jsonify({"ok": True, "version": next_ver, "kind": kind}), 201
 
 
 @backups_bp.get("/v1/backups")
 @require_auth(require_trusted_device=True)
 def get_latest_backup():
+    kind = (request.args.get("kind") or "manual").strip().lower()
+    if kind not in ("manual", "vault"):
+        return jsonify({"error": "Invalid backup kind."}), 400
     latest = db.session.scalar(
         select(BackupVersion)
-        .where(BackupVersion.account_id == g.current_account.id)
+        .where(
+            BackupVersion.account_id == g.current_account.id,
+            BackupVersion.kind == kind,
+        )
         .order_by(BackupVersion.version.desc())
     )
     if latest is None:
         return jsonify({"backup": None}), 200
 
-    path = _backup_dir(g.current_account.id) / f"v{int(latest.version)}.bin"
-    if not path.exists():
-        return jsonify({"error": "Backup blob missing."}), 404
-
-    blob = path.read_bytes()
+    if latest.ciphertext_blob is not None:
+        blob = bytes(latest.ciphertext_blob)
+    else:
+        path = _backup_dir(g.current_account.id) / f"v{int(latest.version)}.bin"
+        if not path.exists():
+            return jsonify({"error": "Backup blob missing."}), 404
+        blob = path.read_bytes()
     return jsonify(
         {
             "backup": {
                 "version": latest.version,
+                "kind": latest.kind,
                 "created_at": _as_utc(latest.created_at).isoformat(),
                 "ciphertext_digest": _b64u_enc(latest.ciphertext_digest),
                 "encrypted_blob": _b64u_enc(blob),
@@ -253,6 +287,9 @@ def delete_own_account(account_id: uuid.UUID):
         select(BackupVersion).where(BackupVersion.account_id == acc.id)
     ).all():
         db.session.delete(b)
+    vault = db.session.get(AccountVault, acc.id)
+    if vault is not None:
+        db.session.delete(vault)
 
     log_audit_event("account_deleted", "success", actor_account_id=acc.id)
     db.session.commit()

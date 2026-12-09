@@ -2,9 +2,12 @@
 
 import {
   decryptBackupPayload,
+  encryptAccountVault,
   encryptBackupPayload,
+  encryptWithLocalKey,
   generateRecoveryPhrase,
   idbClearHistory,
+  idbSet,
   loadEncryptedHistory,
   saveEncryptedHistoryItem,
 } from "./crypto.js";
@@ -63,12 +66,14 @@ async function performStepUp() {
   if (!verResp.ok) throw new Error("Passkey verification failed.");
 }
 
-async function fetchWithStepUp(url, method = "POST") {
+async function fetchWithStepUp(url, method = "POST", payload = null) {
   const run = async () => {
-    const r = await fetch(url, {
+    const opts = {
       method,
       headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
-    });
+    };
+    if (payload !== null) opts.body = JSON.stringify(payload);
+    const r = await fetch(url, opts);
     const body = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, body };
   };
@@ -79,6 +84,66 @@ async function fetchWithStepUp(url, method = "POST") {
   }
   return res;
 }
+
+// Cloud Key Vault & Office Passphrase (requires Passkey step-up)
+const vaultForm = document.getElementById("vault-passphrase-form");
+const vaultStatus = document.getElementById("vault-status");
+const vaultBadge = document.getElementById("vault-badge");
+const vaultSaveBtn = document.getElementById("vault-save-btn");
+
+vaultForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const p1 = document.getElementById("vault-passphrase")?.value || "";
+  const p2 = document.getElementById("vault-passphrase-confirm")?.value || "";
+  if (vaultStatus) vaultStatus.textContent = "";
+  if (p1.length < 12) {
+    if (vaultStatus) vaultStatus.textContent = "Passphrase must be at least 12 characters.";
+    return;
+  }
+  if (p1 !== p2) {
+    if (vaultStatus) vaultStatus.textContent = "Passphrases do not match.";
+    return;
+  }
+  if (vaultSaveBtn) vaultSaveBtn.disabled = true;
+  try {
+    const vaultReq = await encryptAccountVault(p1);
+    const vRes = await fetchWithStepUp("/v1/vault", "POST", {
+      kdf_salt: vaultReq.kdf_salt,
+      auth_proof: vaultReq.auth_proof,
+      encrypted_vault: vaultReq.encrypted_vault,
+    });
+    if (!vRes.ok) {
+      if (vaultStatus) vaultStatus.textContent = vRes.body.error || "Could not save Vault.";
+      return;
+    }
+    await idbSet("prefs", "vault_id_pub", vaultReq.identityPub);
+    const items = await loadEncryptedHistory();
+    const { encryptedBlobB64, ciphertextDigestB64 } = await encryptWithLocalKey(items);
+    const bResp = await fetch("/v1/backups", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "vault",
+        encrypted_blob: encryptedBlobB64,
+        ciphertext_digest: ciphertextDigestB64,
+      }),
+    });
+    if (vaultBadge) {
+      vaultBadge.className = "badge badge--ok";
+      vaultBadge.textContent = "Configured";
+    }
+    if (vaultStatus) {
+      vaultStatus.textContent = bResp.ok
+        ? "Cloud Key Vault & encrypted chat history saved to PostgreSQL."
+        : "Vault saved (backup upload will retry in chat).";
+    }
+    vaultForm.reset();
+  } catch (err) {
+    if (vaultStatus) vaultStatus.textContent = err?.message || "Passkey verification cancelled.";
+  } finally {
+    if (vaultSaveBtn) vaultSaveBtn.disabled = false;
+  }
+});
 
 // S16: Generate recovery phrase & upload encrypted backup
 const createKeyBtn = document.getElementById("create-recovery-btn");

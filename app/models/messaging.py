@@ -153,6 +153,8 @@ class BackupVersion(db.Model):
         GUID(), ForeignKey("devices.id"), nullable=False
     )
     encrypted_blob_location: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="manual")
+    ciphertext_blob: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     ciphertext_digest: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -161,4 +163,5 @@ class BackupVersion(db.Model):
 
     __table_args__ = (
         UniqueConstraint("account_id", "version", name="backup_versions_uq"),
+        CheckConstraint("kind IN ('manual','vault')", name="backup_versions_kind_chk"),
     )

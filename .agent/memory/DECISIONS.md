@@ -24,3 +24,5 @@
 | 2026-12-04 | Calls: Phase 7, two people only, relay-only by default, no IP or MAC filtering | Owner request, then analysis | Confirmed scope |
 | 2026-12-04 | Open: what happens to the room if the owner deletes their account | UI review | Open |
 | 2026-12-04 | Open: generic or specific 'name already taken' message on the join screen | UI review | Open |
+| 2026-12-09 | Office/any-device chat login via client-side PBKDF2+HKDF passphrase vault; sensitive owner/vault/delete actions stay Passkey-only | Owner confirmed (`go`) | Confirmed |
+| 2026-12-09 | Encrypted key vaults and backup blobs (`backup_versions.ciphertext_blob`) stored directly in PostgreSQL (`0003_vault_and_db_backups`) for zero-loss Railway redeploys | Owner confirmed (`go`) | Confirmed |

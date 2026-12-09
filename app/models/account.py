@@ -131,3 +131,20 @@ class Invitation(db.Model):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class AccountVault(db.Model):
+    """Client-encrypted E2EE root key vault + scrypt hash of HKDF auth proof."""
+
+    __tablename__ = "account_vaults"
+
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    kdf_salt: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    auth_salt: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    auth_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    encrypted_vault: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )

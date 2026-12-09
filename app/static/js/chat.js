@@ -5,8 +5,11 @@ import {
   computeSafetyNumberBlocks,
   decryptAttachmentFrames,
   decryptEnvelope,
+  decryptWithLocalKey,
   encryptAttachmentChunk,
   encryptEnvelopeForDevice,
+  encryptWithLocalKey,
+  ensureE2EEKeys,
   idbDeleteHistoryItem,
   idbGet,
   idbSet,
@@ -30,6 +33,8 @@ const bannerSlot = document.getElementById("chat-banner");
 let convState = null;
 let lastCursor = 0;
 let pollCount = 0;
+let vaultSyncTimer = null;
+let canSyncVaultBackup = false;
 const seenIds = new Set();
 const itemMap = new Map();
 let deletedKeys = new Set();
@@ -67,6 +72,7 @@ async function removeMessageLocally(targetKey, existingItem = null) {
     }
   }
   updateEmptyState();
+  scheduleVaultBackupSync();
 }
 
 async function deleteMessage(item) {
@@ -255,6 +261,51 @@ async function checkPartnerTrust() {
   }
 }
 
+async function restoreFromVaultBackup() {
+  if (!convState || !canSyncVaultBackup) return;
+  try {
+    const r = await fetch("/v1/backups?kind=vault");
+    if (!r.ok) return;
+    const data = await r.json().catch(() => ({}));
+    if (!data.backup || !data.backup.encrypted_blob) return;
+    const payload = await decryptWithLocalKey(data.backup.encrypted_blob);
+    for (const hist of payload.items || []) {
+      if (!hist || !hist.idempotency_key || deletedKeys.has(hist.idempotency_key)) continue;
+      if (hist.conversation_id && hist.conversation_id !== convState.conversation_id) continue;
+      hist.conversation_id = convState.conversation_id;
+      await saveEncryptedHistoryItem(hist);
+      renderMessage(hist);
+    }
+  } catch (_err) {
+    // Different localKey or no vault backup yet; safe to ignore.
+  }
+}
+
+function scheduleVaultBackupSync() {
+  if (!canSyncVaultBackup || !convState) return;
+  if (vaultSyncTimer) clearTimeout(vaultSyncTimer);
+  vaultSyncTimer = setTimeout(async () => {
+    try {
+      const items = (await loadEncryptedHistory(convState.conversation_id)).filter(
+        (it) => it && it.idempotency_key && !deletedKeys.has(it.idempotency_key)
+      );
+      if (items.length === 0) return;
+      const { encryptedBlobB64, ciphertextDigestB64 } = await encryptWithLocalKey(items);
+      await fetch("/v1/backups", {
+        method: "POST",
+        headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "vault",
+          encrypted_blob: encryptedBlobB64,
+          ciphertext_digest: ciphertextDigestB64,
+        }),
+      });
+    } catch (_err) {
+      // Non-fatal; will retry on next message event.
+    }
+  }, 2500);
+}
+
 async function syncHistoryToOwnDevices(refreshConv = false) {
   if (!convState) return;
   try {
@@ -369,6 +420,7 @@ async function fetchNewMessages() {
         };
         await saveEncryptedHistoryItem(item);
         renderMessage(item);
+        scheduleVaultBackupSync();
       } catch (_decErr) {
         // Ignore envelope not decryptable with current key.
       }
@@ -439,10 +491,15 @@ async function initChat() {
   deletedKeys = new Set(Array.isArray(savedDeleted) ? savedDeleted : []);
   lastCursor = Number(await idbGet("prefs", cursorStorageKey())) || 0;
 
+  const ownKeys = await ensureE2EEKeys();
+  const vaultPub = await idbGet("prefs", "vault_id_pub");
+  canSyncVaultBackup = Boolean(vaultPub && vaultPub === ownKeys.identityPub);
+
   const cached = await loadEncryptedHistory(convState.conversation_id);
   for (const item of cached) {
     renderMessage(item);
   }
+  await restoreFromVaultBackup();
   await fetchNewMessages();
   await syncHistoryToOwnDevices(false);
   setInterval(() => {

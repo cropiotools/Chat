@@ -65,9 +65,31 @@
           <span>Sign in with passkey</span>
         </button>
 
+        <button id="toggle-passphrase-btn" class="btn btn--outline btn--block" type="button">
+          Sign in with passphrase (office / any device)
+        </button>
+
         <p class="hint">Your passkey and this device must both be approved.</p>
         <p class="fs-13"><a href="/enroll">First time? Enroll passkey with token</a></p>
         <p class="fs-13"><a href="/restore">Use a recovery key instead</a></p>
+      </form>
+
+      <form id="passphrase-form" class="stack is-hidden" novalidate>
+        <div class="field">
+          <label for="passphrase-name">Your name</label>
+          <input class="input" id="passphrase-name" name="display_name" autocomplete="username" minlength="3" maxlength="32" required>
+        </div>
+        <div class="field">
+          <label for="passphrase-secret">Master passphrase</label>
+          <input class="input" id="passphrase-secret" type="password" autocomplete="current-password" minlength="12" required>
+        </div>
+        <div id="passphrase-error" class="error-slot" role="alert" aria-live="polite"></div>
+        <button id="passphrase-btn" class="btn btn--primary btn--block" type="submit">
+          Unlock vault &amp; sign in
+        </button>
+        <button id="back-to-passkey-btn" class="btn btn--quiet btn--block" type="button">
+          Use passkey instead
+        </button>
       </form>
     </div>
   </section>

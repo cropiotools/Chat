@@ -57,7 +57,7 @@ class Device(db.Model):
 
     __table_args__ = (
         CheckConstraint(
-            "enrollment_method IN ('first_device_verified','paired')",
+            "enrollment_method IN ('first_device_verified','paired','passphrase')",
             name="devices_enrollment_method_chk",
         ),
         Index("devices_account_idx", "account_id", "state"),

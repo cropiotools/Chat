@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.extensions import db
@@ -192,3 +193,171 @@ def test_encrypted_backups_standalone_restore_export_and_self_delete(app, tmp_pa
     assert db.session.query(BackupVersion).count() == 0
     assert oc.get("/chat", base_url="https://localhost:5000").status_code == 200
     assert db.session.get(Account, ctx["partner"]["acc_id"]).status == "removed"
+
+
+def test_account_vault_passphrase_office_login_and_db_backups(app):
+    from nacl.signing import SigningKey
+    from app.models import AccountVault, Device
+    from tests.test_login_gate import _b64u_dec
+
+    ctx = _setup_two_users_with_ed25519(app)
+    oc = ctx["owner"]["client"]
+    o_csrf = ctx["owner"]["csrf"]
+    pc = ctx["partner"]["client"]
+    p_csrf = ctx["partner"]["csrf"]
+
+    kdf_salt = b"S" * 16
+    auth_proof = b"A" * 32
+    enc_vault = b"encrypted-vault-ciphertext-payload-bytes"
+
+    # Saving vault requires Passkey step-up (use partner who has not stepped up yet).
+    no_su = pc.post(
+        "/v1/vault",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={
+            "kdf_salt": _b64u(kdf_salt),
+            "auth_proof": _b64u(auth_proof),
+            "encrypted_vault": _b64u(enc_vault),
+        },
+        base_url="https://localhost:5000",
+    )
+    assert no_su.status_code == 403
+    assert no_su.get_json()["step_up_required"] is True
+
+    _step_up(pc, p_csrf, ctx["partner"]["pk"])
+    save_v = pc.post(
+        "/v1/vault",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={
+            "kdf_salt": _b64u(kdf_salt),
+            "auth_proof": _b64u(auth_proof),
+            "encrypted_vault": _b64u(enc_vault),
+        },
+        base_url="https://localhost:5000",
+    )
+    assert save_v.status_code == 201
+    assert db.session.get(AccountVault, ctx["partner"]["acc_id"]) is not None
+
+    # Upload 4 vault backups (stored in DB BYTEA) -> only latest 3 kept, separate from manual.
+    for idx in range(4):
+        v_blob = f"vault-history-snapshot-{idx}".encode("utf-8")
+        v_dig = hashlib.sha256(v_blob).digest()
+        r = pc.post(
+            "/v1/backups",
+            headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+            json={
+                "kind": "vault",
+                "encrypted_blob": _b64u(v_blob),
+                "ciphertext_digest": _b64u(v_dig),
+            },
+            base_url="https://localhost:5000",
+        )
+        assert r.status_code == 201
+
+    vault_rows = (
+        db.session.query(BackupVersion)
+        .filter_by(account_id=ctx["partner"]["acc_id"], kind="vault")
+        .all()
+    )
+    assert len(vault_rows) == 3
+    assert all(row.ciphertext_blob is not None for row in vault_rows)
+
+    # Anti-enumeration: unknown user params returns 200 with deterministic salt.
+    unk_p = app.test_client().post(
+        "/v1/auth/passphrase/params",
+        json={"display_name": "UnknownUser"},
+        base_url="https://localhost:5000",
+    )
+    assert unk_p.status_code == 200
+    assert len(_b64u_dec(unk_p.get_json()["kdf_salt"])) == 16
+
+    # Also save vault for Owner so we can verify Passkey-only protection on sensitive actions.
+    _step_up(oc, o_csrf, ctx["owner"]["pk"])
+    assert (
+        oc.post(
+            "/v1/vault",
+            headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+            json={
+                "kdf_salt": _b64u(kdf_salt),
+                "auth_proof": _b64u(auth_proof),
+                "encrypted_vault": _b64u(enc_vault),
+            },
+            base_url="https://localhost:5000",
+        ).status_code
+        == 201
+    )
+
+    # Office browser (NO phone, NO Windows Hello, NO Google) signs in as Owner with passphrase.
+    office = app.test_client()
+    params_r = office.post(
+        "/v1/auth/passphrase/params",
+        json={"display_name": "Aditi"},
+        base_url="https://localhost:5000",
+    )
+    assert params_r.status_code == 200
+    p_body = params_r.get_json()
+    assert _b64u_dec(p_body["kdf_salt"]) == kdf_salt
+
+    office_dev_sk = SigningKey.generate()
+    office_id_sk = SigningKey.generate()
+    chal = _b64u_dec(p_body["challenge"])
+
+    # Wrong auth_proof fails generically with 401.
+    bad_r = office.post(
+        "/v1/auth/passphrase",
+        json={
+            "challenge_id": p_body["challenge_id"],
+            "auth_proof": _b64u(b"B" * 32),
+            "public_identity_key": _b64u(bytes(office_id_sk.verify_key)),
+            "public_device_key": _b64u(bytes(office_dev_sk.verify_key)),
+            "device_signature": _b64u(office_dev_sk.sign(chal).signature),
+        },
+        base_url="https://localhost:5000",
+    )
+    assert bad_r.status_code == 401
+    assert "We could not sign you in" in bad_r.get_json()["error"]
+
+    # Correct auth_proof logs in to /chat, returns encrypted_vault, sets Secure/HttpOnly cookie.
+    params_2 = office.post(
+        "/v1/auth/passphrase/params",
+        json={"display_name": "Aditi"},
+        base_url="https://localhost:5000",
+    ).get_json()
+    chal2 = _b64u_dec(params_2["challenge"])
+    ok_r = office.post(
+        "/v1/auth/passphrase",
+        json={
+            "challenge_id": params_2["challenge_id"],
+            "auth_proof": _b64u(auth_proof),
+            "public_identity_key": _b64u(bytes(office_id_sk.verify_key)),
+            "public_device_key": _b64u(bytes(office_dev_sk.verify_key)),
+            "device_signature": _b64u(office_dev_sk.sign(chal2).signature),
+        },
+        base_url="https://localhost:5000",
+    )
+    assert ok_r.status_code == 200
+    ok_data = ok_r.get_json()
+    assert ok_data["redirect"] == "/chat"
+    assert _b64u_dec(ok_data["encrypted_vault"]) == enc_vault
+    office_dev = db.session.get(Device, uuid.UUID(ok_data["device_id"]))
+    assert office_dev.enrollment_method == "passphrase"
+    assert office_dev.state == "trusted"
+
+    # Office PC can open /chat and read messages, but sensitive Owner actions remain step-up locked.
+    assert office.get("/chat", base_url="https://localhost:5000").status_code == 200
+    assert (
+        office.post(
+            "/v1/invitations",
+            headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 403
+    )
+    assert (
+        office.delete(
+            f"/v1/accounts/{office_dev.account_id}",
+            headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 403
+    )
