@@ -7,7 +7,9 @@ import {
   decryptEnvelope,
   encryptAttachmentChunk,
   encryptEnvelopeForDevice,
+  idbDeleteHistoryItem,
   idbGet,
+  idbSet,
   loadEncryptedHistory,
   randomFileKey,
   saveEncryptedHistoryItem,
@@ -27,7 +29,70 @@ const bannerSlot = document.getElementById("chat-banner");
 
 let convState = null;
 let lastCursor = 0;
+let pollCount = 0;
 const seenIds = new Set();
+const itemMap = new Map();
+let deletedKeys = new Set();
+
+function cursorStorageKey() {
+  return convState ? `cursor:${convState.self.device_id}:${convState.conversation_id}` : "";
+}
+
+function updateEmptyState() {
+  if (!emptyEl || !threadEl) return;
+  const hasMsgs = threadEl.querySelector(".msg") !== null;
+  emptyEl.classList.toggle("is-hidden", hasMsgs);
+}
+
+async function markKeyDeleted(key) {
+  if (!key) return;
+  deletedKeys.add(key);
+  const trimmed = Array.from(deletedKeys).slice(-500);
+  deletedKeys = new Set(trimmed);
+  await idbSet("prefs", "deleted_keys", trimmed);
+}
+
+async function removeMessageLocally(targetKey, existingItem = null) {
+  if (!targetKey) return;
+  const existing = existingItem || itemMap.get(targetKey) || { idempotency_key: targetKey };
+  await idbDeleteHistoryItem(existing);
+  await markKeyDeleted(targetKey);
+  seenIds.delete(targetKey);
+  itemMap.delete(targetKey);
+  if (threadEl) {
+    for (const node of Array.from(threadEl.children)) {
+      if (node.dataset && node.dataset.msgKey === targetKey) {
+        node.remove();
+      }
+    }
+  }
+  updateEmptyState();
+}
+
+async function deleteMessage(item) {
+  if (!item || !item.idempotency_key || !convState) return;
+  const targetKey = item.idempotency_key;
+  const isMe = item.sender_account_id === convState.self.id;
+  await removeMessageLocally(targetKey, item);
+  if (!isMe) return;
+  try {
+    await fetch("/v1/messages/delete", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: convState.conversation_id,
+        idempotency_key: targetKey,
+      }),
+    });
+    await sendEncryptedPayload({
+      v: 1,
+      type: "delete",
+      target_key: targetKey,
+    });
+  } catch (_err) {
+    // Local deletion already succeeded; network sync can be retried later.
+  }
+}
 
 function getCsrf() {
   return shell ? shell.dataset.csrf || "" : "";
@@ -59,13 +124,16 @@ function formatTime(isoStr) {
 }
 
 function renderMessage(item) {
-  if (!threadEl || seenIds.has(item.idempotency_key)) return;
+  if (!threadEl || !item.idempotency_key) return;
+  if (seenIds.has(item.idempotency_key) || deletedKeys.has(item.idempotency_key)) return;
   seenIds.add(item.idempotency_key);
-  if (emptyEl) emptyEl.classList.add("is-hidden");
+  itemMap.set(item.idempotency_key, item);
 
   const isMe = item.sender_account_id === convState.self.id;
   const msg = document.createElement("div");
   msg.className = `msg ${isMe ? "msg--me" : "msg--them"}`;
+  msg.dataset.msgKey = item.idempotency_key;
+  msg.dataset.ts = String(new Date(item.sent_at || item.server_received_at || 0).getTime() || 0);
 
   const sender = document.createElement("p");
   sender.className = "msg__sender";
@@ -117,12 +185,37 @@ function renderMessage(item) {
 
   const meta = document.createElement("p");
   meta.className = "msg__meta";
-  meta.textContent = `${formatTime(item.sent_at || item.server_received_at)} · ${
+  const metaText = document.createElement("span");
+  metaText.textContent = `${formatTime(item.sent_at || item.server_received_at)} · ${
     isMe ? "Sent" : "Delivered"
   }`;
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "msg__del";
+  delBtn.setAttribute("aria-label", "Delete message");
+  delBtn.title = isMe ? "Delete for everyone" : "Delete on this device";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const useEl = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  useEl.setAttribute("href", "#i-trash");
+  svg.appendChild(useEl);
+  delBtn.appendChild(svg);
+  delBtn.addEventListener("click", () => deleteMessage(item));
+  meta.append(metaText, delBtn);
 
   msg.append(sender, bubble, meta);
-  threadEl.appendChild(msg);
+  // Insert in timestamp order so synced history interleaves cleanly.
+  const myTs = Number(msg.dataset.ts || 0);
+  const afterNode = Array.from(threadEl.querySelectorAll(".msg")).find(
+    (el) => Number(el.dataset.ts || 0) > myTs
+  );
+  if (afterNode) {
+    threadEl.insertBefore(msg, afterNode);
+  } else {
+    threadEl.appendChild(msg);
+  }
+  updateEmptyState();
   threadEl.scrollTop = threadEl.scrollHeight;
 }
 
@@ -162,9 +255,68 @@ async function checkPartnerTrust() {
   }
 }
 
+async function syncHistoryToOwnDevices(refreshConv = false) {
+  if (!convState) return;
+  try {
+    if (refreshConv) {
+      const curResp = await fetch("/v1/conversations/current");
+      if (curResp.ok) convState = await curResp.json();
+    }
+    const ownOther = (convState.trusted_devices || []).filter(
+      (d) => d.account_id === convState.self.id && d.device_id !== convState.self.device_id
+    );
+    if (ownOther.length === 0) return;
+
+    const syncedKey = `synced_devs:${convState.self.device_id}:${convState.conversation_id}`;
+    const syncedMap = (await idbGet("prefs", syncedKey)) || {};
+    const unsynced = ownOther.filter((d) => !syncedMap[d.device_id]);
+    if (unsynced.length === 0) return;
+
+    const items = (await loadEncryptedHistory(convState.conversation_id)).filter(
+      (it) => it && it.idempotency_key && !deletedKeys.has(it.idempotency_key)
+    );
+    for (const targetDev of unsynced) {
+      let okAll = true;
+      for (let i = 0; i < items.length; i += 25) {
+        const batch = items.slice(i, i + 25);
+        const batchKey = crypto.randomUUID();
+        const ct = await encryptEnvelopeForDevice({
+          recipientDeviceId: targetDev.device_id,
+          recipientIdentityPubB64: targetDev.public_identity_key,
+          conversationId: convState.conversation_id,
+          senderDeviceId: convState.self.device_id,
+          idempotencyKey: batchKey,
+          payloadObj: { v: 1, type: "history_sync", items: batch },
+        });
+        const resp = await fetch("/v1/messages", {
+          method: "POST",
+          headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversation_id: convState.conversation_id,
+            idempotency_key: batchKey,
+            protocol_version: 1,
+            envelopes: [{ recipient_device_id: targetDev.device_id, ciphertext: ct }],
+          }),
+        });
+        if (!resp.ok) {
+          okAll = false;
+          break;
+        }
+      }
+      if (okAll) {
+        syncedMap[targetDev.device_id] = Date.now();
+        await idbSet("prefs", syncedKey, syncedMap);
+      }
+    }
+  } catch (_err) {
+    // Non-fatal: sync will retry on next poll.
+  }
+}
+
 async function fetchNewMessages() {
   if (!convState) return;
   try {
+    const prevCursor = lastCursor;
     const r = await fetch(`/v1/messages?cursor=${lastCursor}`);
     if (r.status === 404) {
       window.location.assign("/states/expired");
@@ -182,7 +334,29 @@ async function fetchNewMessages() {
           recipientDeviceId: env.recipient_device_id,
           idempotencyKey: env.idempotency_key,
         });
+        if (plain.type === "history_sync") {
+          // Only accept history sync from another trusted device of my own account.
+          if (env.sender_account_id === convState.self.id) {
+            for (const hist of plain.items || []) {
+              if (!hist || !hist.idempotency_key || deletedKeys.has(hist.idempotency_key)) continue;
+              hist.conversation_id = convState.conversation_id;
+              await saveEncryptedHistoryItem(hist);
+              renderMessage(hist);
+            }
+          }
+          continue;
+        }
+        if (plain.type === "delete") {
+          const targetKey = plain.target_key;
+          const existing = itemMap.get(targetKey);
+          if (!existing || existing.sender_account_id === env.sender_account_id) {
+            await removeMessageLocally(targetKey, existing);
+          }
+          continue;
+        }
+        if (deletedKeys.has(env.idempotency_key)) continue;
         const item = {
+          conversation_id: env.conversation_id,
           server_seq: env.server_seq,
           server_received_at: env.server_received_at,
           expires_at: env.expires_at,
@@ -198,6 +372,12 @@ async function fetchNewMessages() {
       } catch (_decErr) {
         // Ignore envelope not decryptable with current key.
       }
+    }
+    if (lastCursor > prevCursor && cursorStorageKey()) {
+      await idbSet("prefs", cursorStorageKey(), lastCursor);
+    }
+    if (pollCount > 0 && pollCount % 3 === 0) {
+      await syncHistoryToOwnDevices(true);
     }
   } catch (_netErr) {
     showBanner("You are offline. Waiting to reconnect.", "muted");
@@ -255,13 +435,20 @@ async function initChat() {
   );
   await checkPartnerTrust();
 
-  const cached = await loadEncryptedHistory();
+  const savedDeleted = (await idbGet("prefs", "deleted_keys")) || [];
+  deletedKeys = new Set(Array.isArray(savedDeleted) ? savedDeleted : []);
+  lastCursor = Number(await idbGet("prefs", cursorStorageKey())) || 0;
+
+  const cached = await loadEncryptedHistory(convState.conversation_id);
   for (const item of cached) {
-    lastCursor = Math.max(lastCursor, item.server_seq || 0);
     renderMessage(item);
   }
   await fetchNewMessages();
-  setInterval(fetchNewMessages, 4000);
+  await syncHistoryToOwnDevices(false);
+  setInterval(() => {
+    pollCount += 1;
+    fetchNewMessages();
+  }, 4000);
 }
 
 if (formEl && inputEl) {

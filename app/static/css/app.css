@@ -637,11 +637,29 @@ img, svg { display: inline-block; vertical-align: middle; }
 .msg--me   { align-self: flex-end;   align-items: flex-end; }
 
 .msg__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 0 var(--s-2);
   font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.msg__del {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.msg__del .icon { width: 14px; height: 14px; }
+.msg__del:hover,
+.msg__del:focus-visible { color: var(--danger); background: var(--surface-2); }
 
 /* Bubbles — radius 18, 5px corner at the sender's side (top corner) */
 .bubble {

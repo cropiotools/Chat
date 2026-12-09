@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, g, jsonify, render_template, request
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.extensions import db, limiter, socketio
 from app.models.account import Account
@@ -397,3 +397,39 @@ def set_disappearing_messages(conv_id: uuid.UUID):
     )
     db.session.commit()
     return jsonify({"ok": True, "disappear_after_seconds": secs}), 200
+
+
+@messages_bp.post("/v1/messages/delete")
+@require_auth(require_trusted_device=True)
+@limiter.limit("60 per minute")
+def delete_message_envelopes():
+    """Delete sender's encrypted message envelopes from server relay."""
+    data = request.get_json(silent=True) or {}
+    conv_id_raw = data.get("conversation_id")
+    idempotency_key = (data.get("idempotency_key") or "").strip()
+    if not conv_id_raw or not idempotency_key:
+        return jsonify({"error": "Invalid delete request."}), 400
+    try:
+        conv_id = uuid.UUID(conv_id_raw)
+    except ValueError:
+        return jsonify({"error": "Invalid conversation."}), 400
+
+    member = db.session.get(ConversationMember, (conv_id, g.current_account.id))
+    if member is None or member.status != "active":
+        return uniform_404()
+
+    own_device_ids = db.session.scalars(
+        select(Device.id).where(Device.account_id == g.current_account.id)
+    ).all()
+    if not own_device_ids:
+        return jsonify({"ok": True, "deleted": 0}), 200
+
+    res = db.session.execute(
+        delete(MessageEnvelope).where(
+            MessageEnvelope.conversation_id == conv_id,
+            MessageEnvelope.idempotency_key == idempotency_key,
+            MessageEnvelope.sender_device_id.in_(own_device_ids),
+        )
+    )
+    db.session.commit()
+    return jsonify({"ok": True, "deleted": res.rowcount or 0}), 200

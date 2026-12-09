@@ -183,6 +183,27 @@ def test_prekeys_signed_device_list_and_fanout_ciphertext_relay(app):
     assert inbox["messages"][0]["sender_display_name"] == "Aditi"
     assert inbox["messages"][0]["ciphertext"] == _b64u(b"cipher-for-meera")
 
+    # Partner cannot delete owner's server message envelopes.
+    p_del = pc.post(
+        "/v1/messages/delete",
+        headers={"X-CSRF-Token": ctx["partner"]["csrf"], "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "idempotency_key": "msg-1"},
+        base_url="https://localhost:5000",
+    )
+    assert p_del.status_code == 200
+    assert p_del.get_json()["deleted"] == 0
+
+    # Owner deletes their own message envelopes across all recipient devices.
+    o_del = oc.post(
+        "/v1/messages/delete",
+        headers={"X-CSRF-Token": ctx["owner"]["csrf"], "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "idempotency_key": "msg-1"},
+        base_url="https://localhost:5000",
+    )
+    assert o_del.status_code == 200
+    assert o_del.get_json()["deleted"] == 2
+    assert db.session.query(MessageEnvelope).count() == 0
+
 
 def test_phase2_screens_and_lock_panic_privacy(app):
     ctx = _setup_two_users_with_ed25519(app)

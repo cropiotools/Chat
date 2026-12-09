@@ -41,6 +41,20 @@ export async function idbSet(store, key, val) {
   });
 }
 
+export async function idbDeleteHistoryItem(item) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("history", "readwrite");
+    const store = tx.objectStore("history");
+    if (item && item.idempotency_key) store.delete(String(item.idempotency_key));
+    if (item && item.server_seq !== undefined && item.server_seq !== null) {
+      store.delete(String(item.server_seq));
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function idbClearHistory() {
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -326,13 +340,14 @@ export async function saveEncryptedHistoryItem(item) {
   const nonce = sodium.randombytes_buf(sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
   const plain = new TextEncoder().encode(JSON.stringify(item));
   const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain, null, null, nonce, key);
-  await idbSet("history", String(item.server_seq), {
+  const storeKey = String(item.idempotency_key || item.server_seq);
+  await idbSet("history", storeKey, {
     nonce: toB64u(nonce),
     ct: toB64u(ct),
   });
 }
 
-export async function loadEncryptedHistory() {
+export async function loadEncryptedHistory(conversationId = null) {
   await sodium.ready;
   const state = await ensureE2EEKeys();
   const key = fromB64u(state.localKey);
@@ -343,7 +358,7 @@ export async function loadEncryptedHistory() {
     req.onsuccess = () => resolve(req.result || []);
     req.onerror = () => reject(req.error);
   });
-  const out = [];
+  const byKey = new Map();
   for (const r of rows) {
     try {
       const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
@@ -354,14 +369,22 @@ export async function loadEncryptedHistory() {
         key
       );
       const item = JSON.parse(new TextDecoder().decode(plain));
+      if (conversationId && item.conversation_id && item.conversation_id !== conversationId) {
+        continue;
+      }
       if (!item.expires_at || new Date(item.expires_at).getTime() > Date.now()) {
-        out.push(item);
+        const k = item.idempotency_key || String(item.server_seq);
+        if (!byKey.has(k)) byKey.set(k, item);
       }
     } catch (_e) {
       // Skip unreadable entry.
     }
   }
-  return out.sort((a, b) => a.server_seq - b.server_seq);
+  return Array.from(byKey.values()).sort((a, b) => {
+    const ta = new Date(a.sent_at || a.server_received_at || 0).getTime();
+    const tb = new Date(b.sent_at || b.server_received_at || 0).getTime();
+    return ta !== tb ? ta - tb : (a.server_seq || 0) - (b.server_seq || 0);
+  });
 }
 
 const RECOVERY_WORDS = [
