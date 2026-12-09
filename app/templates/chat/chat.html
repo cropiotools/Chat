@@ -81,6 +81,15 @@
   </div>
 
   <form id="chat-composer" class="composer composer--stack" novalidate>
+    <div id="reply-chip" class="replybar is-hidden" role="status" aria-live="polite">
+      <div class="replybar__body">
+        <span id="reply-label" class="replybar__title"></span>
+        <span id="reply-snippet" class="replybar__snippet"></span>
+      </div>
+      <button id="reply-cancel" class="icon-btn replybar__close" type="button" aria-label="Cancel reply">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
     <div id="attach-chip" class="attach is-hidden">
       <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
       <span id="attach-name" class="attach__name"></span>

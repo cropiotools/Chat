@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import Blueprint, current_app, g, jsonify, make_response, request
@@ -22,6 +23,32 @@ attachments_bp = Blueprint("attachments", __name__)
 def _b64u_dec(val: str) -> bytes:
     pad = "=" * ((4 - len(val) % 4) % 4)
     return base64.urlsafe_b64decode(val + pad)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _unlink_blob_safely(storage_key: str) -> None:
+    try:
+        _safe_blob_path(storage_key).unlink(missing_ok=True)
+    except (OSError, ValueError) as exc:
+        current_app.logger.debug("Attachment blob unlink skipped: %s", type(exc).__name__)
+
+
+def purge_expired_attachments() -> int:
+    """Delete encrypted attachments whose 3-day (72h) server retention window has elapsed."""
+    now = datetime.now(timezone.utc)
+    expired = db.session.scalars(
+        select(Attachment).where(
+            Attachment.retention_until.is_not(None),
+            Attachment.retention_until <= now,
+        )
+    ).all()
+    for row in expired:
+        _unlink_blob_safely(row.storage_key)
+        db.session.delete(row)
+    return len(expired)
 
 
 def _blob_dir() -> Path:
@@ -137,7 +164,11 @@ def complete_attachment():
         blob_path.unlink(missing_ok=True)
         return jsonify({"error": "Upload size mismatch."}), 400
 
+    # Clean up expired media automatically so DB storage stays bounded without extra cron cost.
+    purge_expired_attachments()
+
     # Persist encrypted bytes in PostgreSQL up to 50 MB so Railway redeploys never wipe attachments.
+    retention_until = datetime.now(timezone.utc) + timedelta(days=3)
     db_blob = blob_path.read_bytes() if actual_bytes <= 52_428_800 else None
     att = Attachment(
         id=att_id,
@@ -147,6 +178,7 @@ def complete_attachment():
         encrypted_manifest=_b64u_dec(payload["manifest_b64"]),
         ciphertext_blob=db_blob,
         ciphertext_bytes=actual_bytes,
+        retention_until=retention_until,
     )
     db.session.add(att)
     log_audit_event(
@@ -158,7 +190,13 @@ def complete_attachment():
     db.session.commit()
     if db_blob is not None:
         blob_path.unlink(missing_ok=True)
-    return jsonify({"ok": True, "attachment_id": str(att.id)}), 201
+    return jsonify(
+        {
+            "ok": True,
+            "attachment_id": str(att.id),
+            "retention_until": retention_until.isoformat(),
+        }
+    ), 201
 
 
 @attachments_bp.get("/v1/attachments/<uuid:att_id>")
@@ -170,6 +208,12 @@ def download_attachment(att_id: uuid.UUID):
         return uniform_404()
     member = db.session.get(ConversationMember, (att.conversation_id, g.current_account.id))
     if member is None or member.status != "active":
+        return uniform_404()
+
+    if att.retention_until is not None and _as_utc(att.retention_until) <= datetime.now(timezone.utc):
+        _unlink_blob_safely(att.storage_key)
+        db.session.delete(att)
+        db.session.commit()
         return uniform_404()
 
     if att.ciphertext_blob is not None:

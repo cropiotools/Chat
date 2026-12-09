@@ -28,6 +28,10 @@ const emptyEl = document.getElementById("chat-empty");
 const formEl = document.getElementById("chat-composer");
 const inputEl = document.getElementById("chat-input");
 const sendBtnEl = document.getElementById("chat-send-btn");
+const replyChip = document.getElementById("reply-chip");
+const replyLabel = document.getElementById("reply-label");
+const replySnippet = document.getElementById("reply-snippet");
+const replyCancelBtn = document.getElementById("reply-cancel");
 const verifyBadge = document.getElementById("verify-badge");
 const bannerSlot = document.getElementById("chat-banner");
 const notifPrompt = document.getElementById("notif-prompt");
@@ -63,6 +67,7 @@ let initialSyncDone = false;
 let unreadCount = 0;
 let audioCtx = null;
 let swRegistration = null;
+let activeReplyTo = null;
 const seenIds = new Set();
 const itemMap = new Map();
 const selectedKeys = new Set();
@@ -188,6 +193,53 @@ function setMessageSelected(msgEl, key, checked) {
   const cb = msgEl.querySelector(".msg__checkbox");
   if (cb) cb.checked = checked;
   updateSelectUI();
+}
+
+function clearReplySelection() {
+  activeReplyTo = null;
+  if (replyChip) replyChip.classList.add("is-hidden");
+}
+
+function selectMessageForReply(item) {
+  if (!item || !item.idempotency_key || selectMode) return;
+  const snippet = item.attachment
+    ? `Attachment: ${item.attachment.name || "Encrypted file"}`
+    : String(item.text || "").trim().slice(0, 120) || "Message";
+  activeReplyTo = {
+    key: item.idempotency_key,
+    sender_account_id: item.sender_account_id,
+    sender_name: item.sender_display_name || "Message",
+    snippet,
+  };
+  if (replyLabel) replyLabel.textContent = `Replying to ${activeReplyTo.sender_name}`;
+  if (replySnippet) replySnippet.textContent = activeReplyTo.snippet;
+  if (replyChip) replyChip.classList.remove("is-hidden");
+  inputEl?.focus();
+}
+
+function jumpToMessage(targetKey) {
+  if (!threadEl || !targetKey) return;
+  const targetNode = Array.from(threadEl.children).find(
+    (el) => el.dataset && el.dataset.msgKey === targetKey
+  );
+  if (!targetNode) return;
+  targetNode.scrollIntoView({ behavior: "smooth", block: "center" });
+  targetNode.classList.add("msg--highlight");
+  setTimeout(() => targetNode.classList.remove("msg--highlight"), 1200);
+}
+
+function formatExpiryLabel(isoStr) {
+  if (!isoStr) return "";
+  const ts = new Date(isoStr).getTime();
+  if (!Number.isFinite(ts)) return "";
+  const msLeft = ts - Date.now();
+  if (msLeft <= 0) return "Expired on server";
+  const totalHours = Math.floor(msLeft / 3600000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days > 0) return `Expires in ${days}d ${hours}h`;
+  if (hours > 0) return `Expires in ${hours}h`;
+  return "Expires in <1h";
 }
 
 function exitSelectMode() {
@@ -362,6 +414,25 @@ function renderMessage(item) {
   const bubble = document.createElement("div");
   bubble.className = "bubble";
 
+  if (item.reply_to && item.reply_to.snippet) {
+    const quoteBtn = document.createElement("button");
+    quoteBtn.type = "button";
+    quoteBtn.className = "reply-quote";
+    const qName = document.createElement("span");
+    qName.className = "reply-quote__name";
+    qName.textContent = item.reply_to.sender_name || "Reply";
+    const qText = document.createElement("span");
+    qText.className = "reply-quote__text";
+    qText.textContent = item.reply_to.snippet;
+    quoteBtn.append(qName, qText);
+    quoteBtn.addEventListener("click", (e) => {
+      if (selectMode) return;
+      e.stopPropagation();
+      jumpToMessage(item.reply_to.key);
+    });
+    bubble.appendChild(quoteBtn);
+  }
+
   if (item.attachment) {
     bubble.classList.add("bubble--file");
     const att = item.attachment;
@@ -375,7 +446,12 @@ function renderMessage(item) {
     fname.textContent = att.name || "Encrypted file";
     const fsize = document.createElement("span");
     fsize.className = "filesize";
-    fsize.textContent = `${Math.max(1, Math.round((att.size || 0) / 1024))} KB`;
+    const sizeKb = Math.max(1, Math.round((att.size || 0) / 1024));
+    const expiryLabel = formatExpiryLabel(att.retention_until);
+    const isExpiredByTime = Boolean(
+      att.retention_until && new Date(att.retention_until).getTime() <= Date.now()
+    );
+    fsize.textContent = expiryLabel ? `${sizeKb} KB · ${expiryLabel}` : `${sizeKb} KB`;
     info.append(fname, fsize);
     card.appendChild(info);
 
@@ -457,12 +533,12 @@ function renderMessage(item) {
       card.appendChild(previewWrap);
       actions.appendChild(previewBtn);
 
-      if (missingAttachmentIds.has(att.id)) {
+      if (missingAttachmentIds.has(att.id) || isExpiredByTime) {
         markUnavailable();
       } else if (chatPrefs.autoPreviewImages && (att.size || 0) <= AUTO_PREVIEW_MAX_BYTES) {
         loadPreview();
       }
-    } else if (missingAttachmentIds.has(att.id)) {
+    } else if (missingAttachmentIds.has(att.id) || isExpiredByTime) {
       markUnavailable();
     }
 
@@ -521,6 +597,64 @@ function renderMessage(item) {
     if (!selectMode) return;
     setMessageSelected(msg, item.idempotency_key, !selectedKeys.has(item.idempotency_key));
   });
+
+  // Laptop / desktop: double-click a message bubble to reply (tag).
+  msg.addEventListener("dblclick", (e) => {
+    if (selectMode) return;
+    if (e.target && e.target.closest("button, a, input, label")) return;
+    selectMessageForReply(itemMap.get(item.idempotency_key) || item);
+  });
+
+  // Mobile: left-to-right swipe on a message bubble to reply (tag).
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  let swiping = false;
+  let currentDx = 0;
+  msg.addEventListener(
+    "touchstart",
+    (e) => {
+      if (selectMode || e.touches.length !== 1) return;
+      swipeStartX = e.touches[0].clientX;
+      swipeStartY = e.touches[0].clientY;
+      swiping = false;
+      currentDx = 0;
+    },
+    { passive: true }
+  );
+  msg.addEventListener(
+    "touchmove",
+    (e) => {
+      if (selectMode || e.touches.length !== 1 || !swipeStartX) return;
+      const dx = e.touches[0].clientX - swipeStartX;
+      const dy = e.touches[0].clientY - swipeStartY;
+      if (!swiping) {
+        if (dx > 12 && dx > Math.abs(dy) * 1.4) {
+          swiping = true;
+          msg.classList.add("is-swiping");
+        } else {
+          return;
+        }
+      }
+      currentDx = Math.max(0, Math.min(dx, 64));
+      bubble.style.transform = `translateX(${currentDx}px)`;
+    },
+    { passive: true }
+  );
+  const finishSwipe = () => {
+    if (!swipeStartX) return;
+    const triggered = swiping && currentDx >= 48;
+    msg.classList.remove("is-swiping");
+    bubble.style.transform = "";
+    swipeStartX = 0;
+    swipeStartY = 0;
+    swiping = false;
+    currentDx = 0;
+    if (triggered) {
+      selectMessageForReply(itemMap.get(item.idempotency_key) || item);
+    }
+  };
+  msg.addEventListener("touchend", finishSwipe, { passive: true });
+  msg.addEventListener("touchcancel", finishSwipe, { passive: true });
 
   msg.append(sender, bubble, meta);
   // Insert in timestamp order so synced history interleaves cleanly.
@@ -821,6 +955,7 @@ async function fetchNewMessages() {
           text: plain.text,
           sent_at: plain.sent_at,
           attachment: plain.attachment || null,
+          reply_to: plain.reply_to || null,
         };
         renderMessage(item);
         if (
@@ -910,6 +1045,7 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
       text: payloadObj.text || "",
       sent_at: payloadObj.sent_at,
       attachment: payloadObj.attachment || null,
+      reply_to: payloadObj.reply_to || null,
     };
     await saveEncryptedHistoryItem(myItem);
     itemMap.set(idempotencyKey, myItem);
@@ -1092,6 +1228,8 @@ if (formEl && inputEl) {
     lastTypingSentAt = 0;
     const sentIso = new Date().toISOString();
     const tempKey = crypto.randomUUID();
+    const replySnapshot = activeReplyTo ? { ...activeReplyTo } : null;
+    clearReplySelection();
     inputEl.value = "";
     inputEl.focus();
 
@@ -1103,6 +1241,7 @@ if (formEl && inputEl) {
         sender_display_name: convState.self.display_name,
         text,
         sent_at: sentIso,
+        reply_to: replySnapshot,
         pending: true,
       });
     }
@@ -1113,6 +1252,7 @@ if (formEl && inputEl) {
           type: "text",
           text,
           sent_at: sentIso,
+          reply_to: replySnapshot,
         },
         tempKey
       );
@@ -1124,10 +1264,13 @@ if (formEl && inputEl) {
   });
 }
 
+replyCancelBtn?.addEventListener("click", clearReplySelection);
+
 selectToggleBtn?.addEventListener("click", () => {
   if (selectMode) {
     exitSelectMode();
   } else {
+    clearReplySelection();
     selectMode = true;
     updateSelectUI();
   }
@@ -1259,12 +1402,16 @@ attachInput?.addEventListener("change", async () => {
       showAttachError(file.name, "Upload failed.");
       return;
     }
+    const compBody = await compResp.json().catch(() => ({}));
+    const replySnapshot = activeReplyTo ? { ...activeReplyTo } : null;
+    clearReplySelection();
 
     await sendEncryptedPayload({
       v: 1,
       type: "attachment",
       text: "",
       sent_at: new Date().toISOString(),
+      reply_to: replySnapshot,
       attachment: {
         id: initBody.attachment_id,
         key: toB64u(fileKey),
@@ -1272,6 +1419,8 @@ attachInput?.addEventListener("change", async () => {
         mime: file.type || "",
         size: file.size,
         chunks: numChunks,
+        retention_until:
+          compBody.retention_until || new Date(Date.now() + 3 * 86400 * 1000).toISOString(),
       },
     });
     attachInput.value = "";
