@@ -77,6 +77,16 @@
         <span class="switch__track"><span class="switch__thumb"></span></span>
       </label>
     </div>
+    <div class="setting-row">
+      <span class="setting-row__text" id="s15-l-hidenames">
+        <span class="setting-row__title">Hide real names &amp; profile</span>
+        <span class="setting-row__desc">Replaces account and partner names with generic labels (&ldquo;You&rdquo; / &ldquo;Contact&rdquo;).</span>
+      </span>
+      <label class="switch" for="set-hidenames">
+        <input id="set-hidenames" class="switch__input" type="checkbox" role="switch" aria-labelledby="s15-l-hidenames">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
     <p class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Panic key: press <kbd class="kbd">Esc</kbd> twice.</span></p>
   </section>
 
@@ -117,12 +127,30 @@
     </div>
   </section>
 
+  <section class="card card--stack" aria-labelledby="s15t-names">
+    <h2 id="s15t-names">Display names (this device)</h2>
+    <p class="hint">Rename how your profile and partner appear on this browser. Your sign-in username stays unchanged.</p>
+    <div class="field">
+      <label for="set-self-alias">Your display name</label>
+      <input id="set-self-alias" class="input" type="text" maxlength="32" placeholder="{{ account.display_name }}">
+    </div>
+    <div class="field">
+      <label for="set-partner-alias">Partner display name</label>
+      <input id="set-partner-alias" class="input" type="text" maxlength="32" placeholder="Custom name for chat header &amp; messages">
+    </div>
+    <div class="row">
+      <button id="save-aliases-btn" class="btn btn--primary" type="button">Save names</button>
+      <button id="reset-aliases-btn" class="btn btn--outline" type="button">Reset</button>
+    </div>
+    <div id="aliases-status" class="fs-13 muted" role="status" aria-live="polite"></div>
+  </section>
+
   <section class="card card--stack" aria-labelledby="s15t3">
     <h2 id="s15t3">Data and account</h2>
     <div class="acct-row">
-      <span class="avatar" aria-hidden="true">{{ account.display_name[:1] | upper }}</span>
+      <span id="settings-profile-avatar" class="avatar" aria-hidden="true">{{ account.display_name[:1] | upper }}</span>
       <span class="acct-row__text">
-        <span class="acct-row__name">{{ account.display_name }}</span>
+        <span id="settings-profile-name" class="acct-row__name" data-real-name="{{ account.display_name }}">{{ account.display_name }}</span>
         <span class="acct-row__sub">{{ account.role | capitalize }}</span>
       </span>
     </div>

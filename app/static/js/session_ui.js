@@ -10,6 +10,9 @@ export async function loadPrefs() {
     discreetHide: saved.discreetHide ?? true,
     discreetBlur: saved.discreetBlur ?? true,
     neutralTitle: saved.neutralTitle ?? false,
+    hideNames: saved.hideNames ?? false,
+    selfAlias: saved.selfAlias ?? "",
+    partnerAlias: saved.partnerAlias ?? "",
     quietNotif: saved.quietNotif ?? false,
     notifSound: saved.notifSound ?? true,
     autoPreviewImages: saved.autoPreviewImages ?? true,
@@ -18,11 +21,28 @@ export async function loadPrefs() {
   };
 }
 
+export function resolveDisplayName(isSelf, realName, prefs) {
+  if (prefs && prefs.hideNames) {
+    return isSelf ? "You" : "Contact";
+  }
+  const custom = isSelf
+    ? String(prefs?.selfAlias || "").trim()
+    : String(prefs?.partnerAlias || "").trim();
+  return custom || realName || (isSelf ? "You" : "Contact");
+}
+
+function avatarChar(name, prefs) {
+  if (prefs && prefs.hideNames) return "•";
+  const clean = String(name || "").trim();
+  return clean ? clean.slice(0, 1).toUpperCase() : "?";
+}
+
 export async function savePrefs(partial) {
   const current = await loadPrefs();
   const next = { ...current, ...partial };
   await idbSet("prefs", "settings", next);
   applyPrefs(next);
+  if (channel) channel.postMessage({ type: "prefs" });
   return next;
 }
 
@@ -32,6 +52,32 @@ export function applyPrefs(prefs) {
   const thread = document.querySelector(".chat-frame");
   if (thread) {
     thread.classList.toggle("veil--off", !prefs.discreetHide);
+  }
+
+  const shellEl = document.querySelector(".shell");
+  const realSelf = shellEl?.dataset?.displayName || "";
+  if (realSelf) {
+    const selfLabel = resolveDisplayName(true, realSelf, prefs);
+    const selfChar = avatarChar(selfLabel, prefs);
+    const shellName = document.getElementById("shell-profile-name");
+    const shellAv = document.getElementById("shell-avatar");
+    if (shellName) shellName.textContent = selfLabel;
+    if (shellAv) shellAv.textContent = selfChar;
+    const setName = document.getElementById("settings-profile-name");
+    const setAv = document.getElementById("settings-profile-avatar");
+    if (setName) setName.textContent = selfLabel;
+    if (setAv) setAv.textContent = selfChar;
+  }
+
+  const partnerNameEl = document.getElementById("chat-partner-name");
+  const partnerAvEl = document.getElementById("chat-partner-avatar");
+  if (partnerNameEl) {
+    const realPartner = partnerNameEl.dataset.realName || "";
+    if (realPartner) {
+      const pLabel = resolveDisplayName(false, realPartner, prefs);
+      partnerNameEl.textContent = pLabel;
+      if (partnerAvEl) partnerAvEl.textContent = avatarChar(pLabel, prefs);
+    }
   }
 }
 
@@ -58,10 +104,11 @@ async function initSessionUI() {
   applyPrefs(prefs);
 
   if (channel) {
-    channel.onmessage = (ev) => {
+    channel.onmessage = async (ev) => {
       if (ev.data?.type === "lock") window.location.assign("/lock");
       if (ev.data?.type === "panic") window.location.assign("/panic");
       if (ev.data?.type === "logout") window.location.assign("/signin");
+      if (ev.data?.type === "prefs") applyPrefs(await loadPrefs());
     };
   }
 

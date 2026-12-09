@@ -21,7 +21,7 @@ import {
   toB64u,
   verifyDeviceListSignature,
 } from "./crypto.js";
-import { loadPrefs } from "./session_ui.js";
+import { loadPrefs, resolveDisplayName } from "./session_ui.js";
 
 const shell = document.querySelector(".shell");
 const threadEl = document.getElementById("chat-thread");
@@ -430,7 +430,12 @@ function selectMessageForReply(item) {
     sender_name: item.sender_display_name || "Message",
     snippet,
   };
-  if (replyLabel) replyLabel.textContent = `Replying to ${activeReplyTo.sender_name}`;
+  const visibleReplyName = resolveDisplayName(
+    Boolean(convState && item.sender_account_id === convState.self.id),
+    activeReplyTo.sender_name,
+    chatPrefs
+  );
+  if (replyLabel) replyLabel.textContent = `Replying to ${visibleReplyName}`;
   if (replySnippet) replySnippet.textContent = activeReplyTo.snippet;
   if (replyChip) replyChip.classList.remove("is-hidden");
   inputEl?.focus();
@@ -478,9 +483,11 @@ function updateTypingBanner(isTyping) {
   if (!typingEl) return;
   if (isTyping && convState) {
     if (typingTextEl) {
-      typingTextEl.textContent = convState.partner
-        ? convState.partner.display_name
-        : "Partner";
+      typingTextEl.textContent = resolveDisplayName(
+        false,
+        convState.partner ? convState.partner.display_name : "Partner",
+        chatPrefs
+      );
     }
     if (threadEl && typingEl.parentElement === threadEl) {
       threadEl.appendChild(typingEl);
@@ -628,7 +635,7 @@ function renderMessage(item) {
 
   const sender = document.createElement("p");
   sender.className = "msg__sender";
-  sender.textContent = item.sender_display_name;
+  sender.textContent = resolveDisplayName(isMe, item.sender_display_name, chatPrefs);
 
   const bubble = document.createElement("div");
   bubble.className = "bubble";
@@ -639,7 +646,11 @@ function renderMessage(item) {
     quoteBtn.className = "reply-quote";
     const qName = document.createElement("span");
     qName.className = "reply-quote__name";
-    qName.textContent = item.reply_to.sender_name || "Reply";
+    qName.textContent = resolveDisplayName(
+      Boolean(convState && item.reply_to.sender_account_id === convState.self.id),
+      item.reply_to.sender_name || "Reply",
+      chatPrefs
+    );
     const qText = document.createElement("span");
     qText.className = "reply-quote__text";
     qText.textContent = item.reply_to.snippet;
@@ -1093,7 +1104,7 @@ async function checkPartnerTrust() {
     verifyBadge.className = "badge badge--warn";
     verifyBadge.textContent = "Key changed";
     showBanner(
-      `${convState.partner.display_name} added or changed a device. Verify fingerprints again.`,
+      `${resolveDisplayName(false, convState.partner.display_name, chatPrefs)} added or changed a device. Verify fingerprints again.`,
       "warn"
     );
   } else {

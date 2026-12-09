@@ -2,13 +2,13 @@
 {% set active_nav = "chat" %}
 {% block body %}
 {% include "owner/_shell.html" %}
-<h1 class="visually-hidden">Chat{% if partner %} with {{ partner.display_name }}{% endif %}</h1>
+<h1 class="visually-hidden">Chat</h1>
 <div class="chat-frame">
   <header class="topbar chatbar">
-    <span class="avatar avatar--alt" aria-hidden="true">{{ (partner.display_name[:1] if partner else "?") | upper }}</span>
+    <span id="chat-partner-avatar" class="avatar avatar--alt" aria-hidden="true">{{ (partner.display_name[:1] if partner else "?") | upper }}</span>
     <div class="chatbar__meta">
       <span class="chatbar__name-row">
-        <span class="chatbar__name">{{ partner.display_name if partner else "Waiting for partner" }}</span>
+        <span id="chat-partner-name" class="chatbar__name" data-real-name="{{ partner.display_name if partner else '' }}">{{ partner.display_name if partner else "Waiting for partner" }}</span>
         <span id="verify-badge" class="badge badge--warn">Not verified</span>
         {% if disappear_after_seconds and disappear_after_seconds > 0 %}
         <span id="disappear-badge" class="badge badge--accent">
