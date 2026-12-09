@@ -51,6 +51,23 @@
       </label>
     </div>
     <div class="setting-row">
+      <span class="setting-row__text" id="s15-l-sound">
+        <span class="setting-row__title">Notification sound</span>
+        <span class="setting-row__desc">Soft chime on incoming messages across your devices.</span>
+      </span>
+      <label class="switch" for="set-notifsound">
+        <input id="set-notifsound" class="switch__input" type="checkbox" role="switch" checked aria-labelledby="s15-l-sound">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
+    <div class="setting-row">
+      <span class="setting-row__text">
+        <span class="setting-row__title">Browser / phone alerts</span>
+        <span id="notif-perm-status" class="setting-row__desc">Tap to receive OS alerts when a message arrives.</span>
+      </span>
+      <button id="enable-browser-notif" class="btn btn--outline fs-12" type="button">Enable alerts</button>
+    </div>
+    <div class="setting-row">
       <span class="setting-row__text" id="s15-l-autopreview">
         <span class="setting-row__title">Auto-preview received images</span>
         <span class="setting-row__desc">Decrypt and preview image attachments automatically. Turn off to preview only when tapped.</span>

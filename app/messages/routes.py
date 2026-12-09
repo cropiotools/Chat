@@ -8,7 +8,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, g, jsonify, render_template, request
+from flask import Blueprint, current_app, g, jsonify, render_template, request, send_from_directory
 from sqlalchemy import delete, select
 
 from app.extensions import db, limiter, socketio
@@ -132,6 +132,16 @@ def _is_partner_typing(conv_id: uuid.UUID, partner: Account | None) -> bool:
             _TYPING_UNTIL.pop(key, None)
             return False
         return True
+
+
+@messages_bp.get("/sw.js")
+def notification_sw():
+    """Minimal notification-only service worker (root scope, gate-protected)."""
+    if not has_valid_entry_gate():
+        return uniform_404()
+    resp = send_from_directory(current_app.static_folder, "sw.js", mimetype="text/javascript")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @messages_bp.get("/panic")
@@ -316,28 +326,37 @@ def send_message():
         else None
     )
 
-    created_seqs: list[dict] = []
-    notify_devices: list[uuid.UUID] = []
-
+    parsed_items: list[tuple[uuid.UUID, bytes]] = []
     for item in envelopes:
         try:
             rec_dev_id = uuid.UUID(item["recipient_device_id"])
             ct_bytes = _b64u_dec(item["ciphertext"])
         except Exception:
             return jsonify({"error": "Invalid envelope item."}), 400
-
         if rec_dev_id not in valid_devices or not ct_bytes:
             return jsonify({"error": "Recipient device is not trusted in this conversation."}), 403
         if len(ct_bytes) > 262_144:
             return jsonify({"error": "Message envelope exceeds maximum size."}), 400
+        parsed_items.append((rec_dev_id, ct_bytes))
 
-        existing = db.session.scalar(
+    rec_ids = [rec_id for rec_id, _ in parsed_items]
+    existing_map = {
+        row.recipient_device_id: row
+        for row in db.session.scalars(
             select(MessageEnvelope).where(
                 MessageEnvelope.sender_device_id == g.current_device.id,
-                MessageEnvelope.recipient_device_id == rec_dev_id,
+                MessageEnvelope.recipient_device_id.in_(rec_ids),
                 MessageEnvelope.idempotency_key == idempotency_key,
             )
-        )
+        ).all()
+    }
+
+    created_seqs: list[dict] = []
+    notify_devices: list[uuid.UUID] = []
+    new_envs: list[MessageEnvelope] = []
+
+    for rec_dev_id, ct_bytes in parsed_items:
+        existing = existing_map.get(rec_dev_id)
         if existing is not None:
             created_seqs.append(
                 {
@@ -358,18 +377,20 @@ def send_message():
             expires_at=expires_at,
             idempotency_key=idempotency_key,
         )
-        db.session.add(env)
-        db.session.flush()
+        new_envs.append(env)
+        notify_devices.append(rec_dev_id)
+
+    if new_envs:
+        db.session.add_all(new_envs)
+    db.session.commit()
+    for env in new_envs:
         created_seqs.append(
             {
-                "recipient_device_id": str(rec_dev_id),
+                "recipient_device_id": str(env.recipient_device_id),
                 "server_seq": env.server_seq,
                 "server_received_at": _as_utc(env.server_received_at).isoformat(),
             }
         )
-        notify_devices.append(rec_dev_id)
-
-    db.session.commit()
     _set_typing(conv.id, g.current_account.id, False)
 
     for rec_dev_id in notify_devices:

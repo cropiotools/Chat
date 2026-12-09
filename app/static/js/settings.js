@@ -6,12 +6,38 @@ const hideToggle = document.getElementById("set-hide");
 const blurToggle = document.getElementById("set-blur");
 const titleToggle = document.getElementById("set-title");
 const notifToggle = document.getElementById("set-notif");
+const notifSoundToggle = document.getElementById("set-notifsound");
 const autopreviewToggle = document.getElementById("set-autopreview");
 const darkToggle = document.getElementById("set-dark");
 const lockSelect = document.getElementById("set-lock");
 const disappearSelect = document.getElementById("set-disappear");
 const statusSlot = document.getElementById("settings-status");
+const enableNotifBtn = document.getElementById("enable-browser-notif");
+const notifPermStatus = document.getElementById("notif-perm-status");
 const shell = document.querySelector(".shell");
+
+function updateNotifBtnState() {
+  if (!enableNotifBtn || !notifPermStatus) return;
+  if (!("Notification" in window)) {
+    enableNotifBtn.disabled = true;
+    enableNotifBtn.textContent = "Unsupported";
+    notifPermStatus.textContent = "This browser does not support OS notifications.";
+    return;
+  }
+  const perm = Notification.permission;
+  if (perm === "granted") {
+    enableNotifBtn.disabled = true;
+    enableNotifBtn.textContent = "Enabled";
+    notifPermStatus.textContent = "Content-free alerts are enabled on this device.";
+  } else if (perm === "denied") {
+    enableNotifBtn.disabled = true;
+    enableNotifBtn.textContent = "Blocked";
+    notifPermStatus.textContent = "Blocked in browser settings. Allow notifications for this site.";
+  } else {
+    enableNotifBtn.disabled = false;
+    enableNotifBtn.textContent = "Enable alerts";
+  }
+}
 
 async function initSettings() {
   const prefs = await loadPrefs();
@@ -19,17 +45,32 @@ async function initSettings() {
   if (blurToggle) blurToggle.checked = prefs.discreetBlur;
   if (titleToggle) titleToggle.checked = prefs.neutralTitle;
   if (notifToggle) notifToggle.checked = prefs.quietNotif;
+  if (notifSoundToggle) notifSoundToggle.checked = prefs.notifSound;
   if (autopreviewToggle) autopreviewToggle.checked = prefs.autoPreviewImages;
   if (darkToggle) darkToggle.checked = prefs.darkTheme;
   if (lockSelect) lockSelect.value = String(prefs.idleMinutes || 5);
+  updateNotifBtnState();
 }
 
 hideToggle?.addEventListener("change", () => savePrefs({ discreetHide: hideToggle.checked }));
 blurToggle?.addEventListener("change", () => savePrefs({ discreetBlur: blurToggle.checked }));
 titleToggle?.addEventListener("change", () => savePrefs({ neutralTitle: titleToggle.checked }));
 notifToggle?.addEventListener("change", () => savePrefs({ quietNotif: notifToggle.checked }));
+notifSoundToggle?.addEventListener("change", () => savePrefs({ notifSound: notifSoundToggle.checked }));
 autopreviewToggle?.addEventListener("change", () => savePrefs({ autoPreviewImages: autopreviewToggle.checked }));
 darkToggle?.addEventListener("change", () => savePrefs({ darkTheme: darkToggle.checked }));
+enableNotifBtn?.addEventListener("click", async () => {
+  if (!("Notification" in window)) return;
+  try {
+    if ("serviceWorker" in navigator) {
+      await navigator.serviceWorker.register("/sw.js").catch(() => null);
+    }
+    await Notification.requestPermission();
+  } catch (_e) {
+    // Ignore permission prompt error.
+  }
+  updateNotifBtnState();
+});
 lockSelect?.addEventListener("change", () => savePrefs({ idleMinutes: Number(lockSelect.value) }));
 
 disappearSelect?.addEventListener("change", async () => {

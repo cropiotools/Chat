@@ -10,6 +10,7 @@ STRICT_CSP = (
     "style-src 'self'; "
     "img-src 'self' data: blob:; "
     "connect-src 'self' wss:; "
+    "worker-src 'self'; "
     "font-src 'none'; "
     "object-src 'none'; "
     "base-uri 'none'; "

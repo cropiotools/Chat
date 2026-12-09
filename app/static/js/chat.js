@@ -30,6 +30,9 @@ const inputEl = document.getElementById("chat-input");
 const sendBtnEl = document.getElementById("chat-send-btn");
 const verifyBadge = document.getElementById("verify-badge");
 const bannerSlot = document.getElementById("chat-banner");
+const notifPrompt = document.getElementById("notif-prompt");
+const enableNotifBtn = document.getElementById("enable-notif-btn");
+const dismissNotifBtn = document.getElementById("dismiss-notif-btn");
 const typingEl = document.getElementById("typing-indicator");
 const typingTextEl = document.getElementById("typing-text");
 const selectToggleBtn = document.getElementById("select-toggle-btn");
@@ -56,7 +59,10 @@ let lastTypingSentAt = 0;
 let typingStopTimer = null;
 let activeLightboxAtt = null;
 let isFetchingMessages = false;
-let isSendingText = false;
+let initialSyncDone = false;
+let unreadCount = 0;
+let audioCtx = null;
+let swRegistration = null;
 const seenIds = new Set();
 const itemMap = new Map();
 const selectedKeys = new Set();
@@ -498,9 +504,12 @@ function renderMessage(item) {
   selectLabel.appendChild(selectCb);
 
   const metaText = document.createElement("span");
-  metaText.textContent = `${formatTime(item.sent_at || item.server_received_at)} · ${
-    isMe ? "Sent" : "Delivered"
-  }`;
+  metaText.className = "msg__meta-text";
+  metaText.textContent = item.pending
+    ? "Sending..."
+    : `${formatTime(item.sent_at || item.server_received_at)} · ${
+        isMe ? "Sent" : "Delivered"
+      }`;
   meta.append(selectLabel, metaText);
 
   msg.addEventListener("click", () => {
@@ -521,6 +530,87 @@ function renderMessage(item) {
   }
   updateEmptyState();
   threadEl.scrollTop = threadEl.scrollHeight;
+}
+
+function updateMessageMetaStatus(targetKey, statusText) {
+  if (!threadEl || !targetKey) return;
+  for (const node of threadEl.children) {
+    if (node.dataset && node.dataset.msgKey === targetKey) {
+      const span = node.querySelector(".msg__meta-text");
+      if (span) span.textContent = statusText;
+    }
+  }
+}
+
+function unlockAudio() {
+  if (audioCtx) {
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => null);
+    return audioCtx;
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  try {
+    audioCtx = new Ctx();
+    return audioCtx;
+  } catch (_e) {
+    return null;
+  }
+}
+
+function playNotificationChime() {
+  if (chatPrefs.notifSound === false) return;
+  const ctx = unlockAudio();
+  if (!ctx || ctx.state !== "running") return;
+  try {
+    const now = ctx.currentTime;
+    const notes = [587.33, 880]; // soft D5 -> A5 chime
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.09 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.09 + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.09);
+      osc.stop(now + idx * 0.09 + 0.24);
+    });
+  } catch (_e) {
+    // Ignore audio context errors before user interaction.
+  }
+}
+
+function resetUnreadTitle() {
+  unreadCount = 0;
+  document.title = chatPrefs.neutralTitle ? "Untitled" : "Duet";
+}
+
+function notifyIncomingMessage() {
+  if (document.hidden || !document.hasFocus()) {
+    unreadCount += 1;
+    const base = chatPrefs.neutralTitle ? "Untitled" : "Duet";
+    document.title = `(${unreadCount}) ${base}`;
+  }
+  playNotificationChime();
+  if (typeof navigator.vibrate === "function") {
+    navigator.vibrate([70, 40, 70]);
+  }
+  if ("Notification" in window && Notification.permission === "granted") {
+    const title = chatPrefs.neutralTitle ? "Update" : "Duet";
+    const body = chatPrefs.quietNotif ? "New activity" : "New encrypted message";
+    const opts = { body, tag: "duet-new-message", renotify: true };
+    if (swRegistration && typeof swRegistration.showNotification === "function") {
+      swRegistration.showNotification(title, opts).catch(() => null);
+    } else {
+      try {
+        new Notification(title, opts);
+      } catch (_e) {
+        // Android requires SW notification; ignored if unsupported.
+      }
+    }
+  }
 }
 
 async function checkPartnerTrust() {
@@ -712,6 +802,7 @@ async function fetchNewMessages() {
           continue;
         }
         if (deletedKeys.has(env.idempotency_key)) continue;
+        const alreadySeen = seenIds.has(env.idempotency_key);
         const item = {
           conversation_id: env.conversation_id,
           server_seq: env.server_seq,
@@ -727,6 +818,13 @@ async function fetchNewMessages() {
         await saveEncryptedHistoryItem(item);
         renderMessage(item);
         scheduleVaultBackupSync();
+        if (
+          initialSyncDone &&
+          !alreadySeen &&
+          env.sender_device_id !== convState.self.device_id
+        ) {
+          notifyIncomingMessage();
+        }
       } catch (_decErr) {
         // Ignore envelope not decryptable with current key.
       }
@@ -735,8 +833,16 @@ async function fetchNewMessages() {
       await idbSet("prefs", cursorStorageKey(), lastCursor);
     }
     updateTypingBanner(Boolean(data.partner_typing));
+    if (pollCount > 0 && pollCount % 8 === 0) {
+      fetch("/v1/conversations/current")
+        .then(async (cResp) => {
+          syncRotatedCsrf(cResp);
+          if (cResp.ok) convState = await cResp.json();
+        })
+        .catch(() => null);
+    }
     if (pollCount > 0 && pollCount % 3 === 0) {
-      await syncHistoryToOwnDevices(true);
+      await syncHistoryToOwnDevices(false);
     }
   } catch (_netErr) {
     showBanner("You are offline. Waiting to reconnect.", "muted");
@@ -745,25 +851,29 @@ async function fetchNewMessages() {
   }
 }
 
-export async function sendEncryptedPayload(payloadObj) {
-  const curResp = await fetch("/v1/conversations/current");
-  syncRotatedCsrf(curResp);
-  if (!curResp.ok) throw new Error("Could not load conversation.");
-  convState = await curResp.json();
-
-  const idempotencyKey = crypto.randomUUID();
-  const envelopes = [];
-  for (const dev of convState.trusted_devices || []) {
-    const ct = await encryptEnvelopeForDevice({
-      recipientDeviceId: dev.device_id,
-      recipientIdentityPubB64: dev.public_identity_key,
-      conversationId: convState.conversation_id,
-      senderDeviceId: convState.self.device_id,
-      idempotencyKey,
-      payloadObj,
-    });
-    envelopes.push({ recipient_device_id: dev.device_id, ciphertext: ct });
+export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = null) {
+  if (!convState) {
+    const curResp = await fetch("/v1/conversations/current");
+    syncRotatedCsrf(curResp);
+    if (!curResp.ok) throw new Error("Could not load conversation.");
+    convState = await curResp.json();
   }
+
+  const idempotencyKey = idempotencyKeyOverride || crypto.randomUUID();
+  const devices = convState.trusted_devices || [];
+  const envelopes = await Promise.all(
+    devices.map(async (dev) => {
+      const ct = await encryptEnvelopeForDevice({
+        recipientDeviceId: dev.device_id,
+        recipientIdentityPubB64: dev.public_identity_key,
+        conversationId: convState.conversation_id,
+        senderDeviceId: convState.self.device_id,
+        idempotencyKey,
+        payloadObj,
+      });
+      return { recipient_device_id: dev.device_id, ciphertext: ct };
+    })
+  );
   const resp = await fetch("/v1/messages", {
     method: "POST",
     headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
@@ -781,10 +891,11 @@ export async function sendEncryptedPayload(payloadObj) {
   }
   const respJson = await resp.json().catch(() => ({}));
   if (payloadObj.type === "text" || payloadObj.type === "attachment") {
+    const serverTs = respJson.envelopes?.[0]?.server_received_at || new Date().toISOString();
     const myItem = {
       conversation_id: convState.conversation_id,
       server_seq: respJson.envelopes?.[0]?.server_seq || Date.now(),
-      server_received_at: new Date().toISOString(),
+      server_received_at: serverTs,
       expires_at: null,
       idempotency_key: idempotencyKey,
       sender_account_id: convState.self.id,
@@ -794,16 +905,49 @@ export async function sendEncryptedPayload(payloadObj) {
       attachment: payloadObj.attachment || null,
     };
     await saveEncryptedHistoryItem(myItem);
+    itemMap.set(idempotencyKey, myItem);
     renderMessage(myItem);
+    updateMessageMetaStatus(
+      idempotencyKey,
+      `${formatTime(myItem.sent_at || serverTs)} · Sent`
+    );
     scheduleVaultBackupSync();
   }
-  await fetchNewMessages();
 }
 
 async function initChat() {
   if (!threadEl) return;
   chatPrefs = await loadPrefs();
   document.querySelector(".chat-frame")?.classList.toggle("veil--off", !chatPrefs.discreetHide);
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then((reg) => {
+        swRegistration = reg;
+      })
+      .catch(() => null);
+  }
+  if (
+    notifPrompt &&
+    "Notification" in window &&
+    Notification.permission === "default" &&
+    !(await idbGet("prefs", "notif_dismissed"))
+  ) {
+    notifPrompt.classList.remove("is-hidden");
+  }
+  const unlockOnce = () => {
+    unlockAudio();
+  };
+  document.addEventListener("pointerdown", unlockOnce, { once: true, passive: true });
+  document.addEventListener("keydown", unlockOnce, { once: true, passive: true });
+  window.addEventListener("focus", resetUnreadTitle);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      resetUnreadTitle();
+      fetchNewMessages();
+    }
+  });
 
   const curResp = await fetch("/v1/conversations/current");
   syncRotatedCsrf(curResp);
@@ -837,12 +981,30 @@ async function initChat() {
   }
   await restoreFromVaultBackup();
   await fetchNewMessages();
+  initialSyncDone = true;
   await syncHistoryToOwnDevices(false);
   setInterval(() => {
     pollCount += 1;
     fetchNewMessages();
-  }, 2500);
+  }, 1800);
 }
+
+enableNotifBtn?.addEventListener("click", async () => {
+  unlockAudio();
+  if ("Notification" in window) {
+    try {
+      await Notification.requestPermission();
+    } catch (_e) {
+      // Ignore prompt errors.
+    }
+  }
+  notifPrompt?.classList.add("is-hidden");
+});
+
+dismissNotifBtn?.addEventListener("click", async () => {
+  await idbSet("prefs", "notif_dismissed", true);
+  notifPrompt?.classList.add("is-hidden");
+});
 
 if (formEl && inputEl) {
   inputEl.addEventListener("input", () => {
@@ -885,27 +1047,41 @@ if (formEl && inputEl) {
 
   formEl.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (isSendingText) return;
+    unlockAudio();
     const text = inputEl.value.trim();
     if (!text) return;
     if (typingStopTimer) clearTimeout(typingStopTimer);
     lastTypingSentAt = 0;
-    isSendingText = true;
-    if (sendBtnEl) sendBtnEl.disabled = true;
-    try {
-      await sendEncryptedPayload({
-        v: 1,
-        type: "text",
+    const sentIso = new Date().toISOString();
+    const tempKey = crypto.randomUUID();
+    inputEl.value = "";
+    inputEl.focus();
+
+    if (convState) {
+      renderMessage({
+        conversation_id: convState.conversation_id,
+        idempotency_key: tempKey,
+        sender_account_id: convState.self.id,
+        sender_display_name: convState.self.display_name,
         text,
-        sent_at: new Date().toISOString(),
+        sent_at: sentIso,
+        pending: true,
       });
-      inputEl.value = "";
+    }
+    try {
+      await sendEncryptedPayload(
+        {
+          v: 1,
+          type: "text",
+          text,
+          sent_at: sentIso,
+        },
+        tempKey
+      );
     } catch (err) {
+      updateMessageMetaStatus(tempKey, "Failed to send");
+      if (!inputEl.value) inputEl.value = text;
       showBanner(err && err.message ? err.message : "Could not send message.", "warn");
-    } finally {
-      isSendingText = false;
-      if (sendBtnEl) sendBtnEl.disabled = false;
-      inputEl.focus();
     }
   });
 }
