@@ -91,17 +91,35 @@ const vaultStatus = document.getElementById("vault-status");
 const vaultBadge = document.getElementById("vault-badge");
 const vaultSaveBtn = document.getElementById("vault-save-btn");
 
+function setVaultBanner(text, isError = false) {
+  if (!vaultStatus) return;
+  vaultStatus.textContent = "";
+  if (!text) return;
+  const p = document.createElement("p");
+  p.className = isError ? "note note--danger" : "note note--accent";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const useEl = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  useEl.setAttribute("href", isError ? "#i-alert" : "#i-check");
+  svg.appendChild(useEl);
+  const span = document.createElement("span");
+  span.textContent = text;
+  p.append(svg, span);
+  vaultStatus.appendChild(p);
+}
+
 vaultForm?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const p1 = document.getElementById("vault-passphrase")?.value || "";
   const p2 = document.getElementById("vault-passphrase-confirm")?.value || "";
-  if (vaultStatus) vaultStatus.textContent = "";
+  setVaultBanner("");
   if (p1.length < 12) {
-    if (vaultStatus) vaultStatus.textContent = "Passphrase must be at least 12 characters.";
+    setVaultBanner("Passphrase must be at least 12 characters.", true);
     return;
   }
   if (p1 !== p2) {
-    if (vaultStatus) vaultStatus.textContent = "Passphrases do not match.";
+    setVaultBanner("Passphrases do not match.", true);
     return;
   }
   if (vaultSaveBtn) vaultSaveBtn.disabled = true;
@@ -113,7 +131,7 @@ vaultForm?.addEventListener("submit", async (e) => {
       encrypted_vault: vaultReq.encrypted_vault,
     });
     if (!vRes.ok) {
-      if (vaultStatus) vaultStatus.textContent = vRes.body.error || "Could not save Vault.";
+      setVaultBanner(vRes.body.error || "Could not save Vault.", true);
       return;
     }
     await idbSet("prefs", "vault_id_pub", vaultReq.identityPub);
@@ -130,16 +148,17 @@ vaultForm?.addEventListener("submit", async (e) => {
     });
     if (vaultBadge) {
       vaultBadge.className = "badge badge--ok";
-      vaultBadge.textContent = "Configured";
+      vaultBadge.textContent = "Saved";
     }
-    if (vaultStatus) {
-      vaultStatus.textContent = bResp.ok
-        ? "Cloud Key Vault & encrypted chat history saved to PostgreSQL."
-        : "Vault saved (backup upload will retry in chat).";
-    }
+    if (vaultSaveBtn) vaultSaveBtn.textContent = "Update Vault & Passphrase";
+    setVaultBanner(
+      bResp.ok
+        ? "Saved! Your Cloud Key Vault & encrypted chat history are backed up in PostgreSQL."
+        : "Vault saved (chat history backup will sync automatically)."
+    );
     vaultForm.reset();
   } catch (err) {
-    if (vaultStatus) vaultStatus.textContent = err?.message || "Passkey verification cancelled.";
+    setVaultBanner(err?.message || "Passkey verification cancelled.", true);
   } finally {
     if (vaultSaveBtn) vaultSaveBtn.disabled = false;
   }

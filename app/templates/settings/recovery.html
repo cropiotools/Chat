@@ -12,9 +12,15 @@
     <div class="row row--between">
       <h2 id="s16-vault" class="fs-17">Cloud Key Vault (office / any-device login)</h2>
       <span id="vault-badge" class="badge {% if has_vault %}badge--ok{% else %}badge--warn{% endif %}">
-        {{ 'Configured' if has_vault else 'Not set up' }}
+        {% if has_vault %}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Saved{% else %}Not set up{% endif %}
       </span>
     </div>
+    {% if has_vault and vault_info %}
+    <p id="vault-saved-banner" class="note note--accent" role="status">
+      <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+      <span><b>Saved in PostgreSQL.</b> Vault updated {{ vault_info.updated_at.strftime('%Y-%m-%d %H:%M UTC') }}{% if vault_backup %} &middot; Auto chat backup v{{ vault_backup.version }} saved{% endif %}.</span>
+    </p>
+    {% endif %}
     <p class="fs-13 muted">Set one strong passphrase (12+ characters) to encrypt your keys in PostgreSQL. Lets you sign in on any PC or phone without Google, phone QR, or Windows Hello, and auto-loads all chats. Sensitive owner actions stay Passkey-only.</p>
     <form id="vault-passphrase-form" class="stack" novalidate>
       <div class="field">
@@ -25,7 +31,7 @@
         <label for="vault-passphrase-confirm">Confirm master passphrase</label>
         <input id="vault-passphrase-confirm" class="input" type="password" minlength="12" autocomplete="new-password" required>
       </div>
-      <div id="vault-status" class="fs-13" role="status" aria-live="polite"></div>
+      <div id="vault-status" role="status" aria-live="polite"></div>
       <div class="row">
         <button id="vault-save-btn" class="btn btn--primary" type="submit">
           {% if has_vault %}Update Vault &amp; Passphrase{% else %}Save Vault &amp; Passphrase{% endif %}
@@ -35,9 +41,11 @@
   </section>
 
   <section class="card card--stack">
-    <h2 class="fs-17">Encrypted cloud backup</h2>
+    <h2 class="fs-17">24-word offline backup (optional)</h2>
     {% if latest_backup %}
-    <p class="fs-13 muted">Latest backup: version {{ latest_backup.version }} ({{ latest_backup.created_at.strftime('%Y-%m-%d %H:%M UTC') }})</p>
+    <p class="note note--accent"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><b>Saved:</b> 24-word backup v{{ latest_backup.version }} ({{ latest_backup.created_at.strftime('%Y-%m-%d %H:%M UTC') }})</span></p>
+    {% elif has_vault %}
+    <p class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Cloud Key Vault is already active above. Create a 24-word backup below if you also want an offline paper recovery copy.</span></p>
     {% else %}
     <p class="note note--danger"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span>No encrypted backup saved yet.</span></p>
     {% endif %}

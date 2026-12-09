@@ -55,11 +55,28 @@ def recovery_page():
         )
         .order_by(BackupVersion.version.desc())
     )
-    has_vault = db.session.get(AccountVault, g.current_account.id) is not None
+    vault = db.session.get(AccountVault, g.current_account.id)
+    latest_vault_backup = db.session.scalar(
+        select(BackupVersion)
+        .where(
+            BackupVersion.account_id == g.current_account.id,
+            BackupVersion.kind == "vault",
+        )
+        .order_by(BackupVersion.version.desc())
+    )
     return render_template(
         "settings/recovery.html",
         account=g.current_account,
-        has_vault=has_vault,
+        has_vault=vault is not None,
+        vault_info={"updated_at": _as_utc(vault.updated_at)} if vault is not None else None,
+        vault_backup=(
+            {
+                "version": latest_vault_backup.version,
+                "created_at": _as_utc(latest_vault_backup.created_at),
+            }
+            if latest_vault_backup
+            else None
+        ),
         latest_backup=(
             {
                 "version": latest.version,
