@@ -78,6 +78,12 @@ def test_encrypted_attachment_upload_download_and_100mb_cap(app, tmp_path):
     assert dl_r.data == cipher_chunk
     assert "no-store" in dl_r.headers["Cache-Control"]
 
+    from app.models.messaging import Attachment
+
+    att_row = db.session.get(Attachment, uuid.UUID(att_id))
+    assert att_row is not None
+    assert att_row.ciphertext_blob == cipher_chunk
+
     anon = app.test_client()
     assert anon.get(f"/v1/attachments/{att_id}", base_url="https://localhost:5000").status_code == 404
 

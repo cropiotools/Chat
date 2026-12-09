@@ -137,12 +137,15 @@ def complete_attachment():
         blob_path.unlink(missing_ok=True)
         return jsonify({"error": "Upload size mismatch."}), 400
 
+    # Persist encrypted bytes in PostgreSQL up to 50 MB so Railway redeploys never wipe attachments.
+    db_blob = blob_path.read_bytes() if actual_bytes <= 52_428_800 else None
     att = Attachment(
         id=att_id,
         conversation_id=uuid.UUID(payload["conversation_id"]),
         uploader_device_id=g.current_device.id,
         storage_key=payload["storage_key"],
         encrypted_manifest=_b64u_dec(payload["manifest_b64"]),
+        ciphertext_blob=db_blob,
         ciphertext_bytes=actual_bytes,
     )
     db.session.add(att)
@@ -153,6 +156,8 @@ def complete_attachment():
         meta={"attachment_id": str(att.id), "bytes": actual_bytes},
     )
     db.session.commit()
+    if db_blob is not None:
+        blob_path.unlink(missing_ok=True)
     return jsonify({"ok": True, "attachment_id": str(att.id)}), 201
 
 
@@ -167,11 +172,15 @@ def download_attachment(att_id: uuid.UUID):
     if member is None or member.status != "active":
         return uniform_404()
 
-    blob_path = _safe_blob_path(att.storage_key)
-    if not blob_path.exists():
-        return uniform_404()
+    if att.ciphertext_blob is not None:
+        raw = att.ciphertext_blob
+    else:
+        blob_path = _safe_blob_path(att.storage_key)
+        if not blob_path.exists():
+            return uniform_404()
+        raw = blob_path.read_bytes()
 
-    resp = make_response(blob_path.read_bytes(), 200)
+    resp = make_response(raw, 200)
     resp.headers["Content-Type"] = "application/octet-stream"
     resp.headers["Cache-Control"] = "no-store"
     return resp

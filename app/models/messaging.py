@@ -124,6 +124,7 @@ class Attachment(db.Model):
     )
     storage_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     encrypted_manifest: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    ciphertext_blob: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     ciphertext_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow

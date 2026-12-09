@@ -59,9 +59,18 @@ const itemMap = new Map();
 const selectedKeys = new Set();
 const previewUrlCache = new Map();
 let deletedKeys = new Set();
+let missingAttachmentIds = new Set();
 
 const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const AUTO_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
+
+async function markAttachmentMissing(attId) {
+  if (!attId) return;
+  missingAttachmentIds.add(attId);
+  const trimmed = Array.from(missingAttachmentIds).slice(-200);
+  missingAttachmentIds = new Set(trimmed);
+  await idbSet("prefs", "missing_att_ids", trimmed);
+}
 
 function getSafeImageMime(att) {
   if (!att) return null;
@@ -76,7 +85,18 @@ function getSafeImageMime(att) {
 }
 
 async function decryptAttachmentBlob(att, mime = "application/octet-stream") {
+  if (missingAttachmentIds.has(att.id)) {
+    const err = new Error("Attachment unavailable.");
+    err.code = "NOT_FOUND";
+    throw err;
+  }
   const resp = await fetch(`/v1/attachments/${att.id}`);
+  if (resp.status === 404) {
+    await markAttachmentMissing(att.id);
+    const err = new Error("Attachment unavailable.");
+    err.code = "NOT_FOUND";
+    throw err;
+  }
   if (!resp.ok) throw new Error("Download failed.");
   const cipherBytes = new Uint8Array(await resp.arrayBuffer());
   const plainBytes = await decryptAttachmentFrames(
@@ -343,6 +363,23 @@ function renderMessage(item) {
     const actions = document.createElement("div");
     actions.className = "att-actions";
     const safeMime = getSafeImageMime(att);
+    const dl = document.createElement("button");
+    dl.type = "button";
+    dl.className = "btn btn--outline fs-12";
+    dl.textContent = "Download";
+    dl.dataset.attachmentId = att.id;
+    dl.dataset.attachmentKey = att.key;
+    dl.dataset.attachmentName = att.name || "file";
+    dl.dataset.attachmentChunks = String(att.chunks || 1);
+    dl.dataset.attachmentMime = safeMime || att.mime || "";
+
+    let previewBtn = null;
+    const markUnavailable = () => {
+      fsize.textContent = `${Math.max(1, Math.round((att.size || 0) / 1024))} KB · Unavailable on server`;
+      if (previewBtn) previewBtn.classList.add("is-hidden");
+      dl.disabled = true;
+      dl.textContent = "Unavailable";
+    };
 
     if (safeMime) {
       const previewWrap = document.createElement("div");
@@ -352,7 +389,7 @@ function renderMessage(item) {
       img.alt = att.name || "Image preview";
       previewWrap.appendChild(img);
 
-      const previewBtn = document.createElement("button");
+      previewBtn = document.createElement("button");
       previewBtn.type = "button";
       previewBtn.className = "btn btn--outline fs-12";
       previewBtn.textContent = "Preview";
@@ -376,8 +413,12 @@ function renderMessage(item) {
           img.dataset.loaded = "1";
           previewWrap.classList.remove("is-hidden");
           previewBtn.textContent = "Hide preview";
-        } catch (_err) {
-          previewBtn.textContent = "Preview failed";
+        } catch (err) {
+          if (err && err.code === "NOT_FOUND") {
+            markUnavailable();
+          } else {
+            previewBtn.textContent = "Preview failed";
+          }
         } finally {
           previewBtn.disabled = false;
         }
@@ -397,22 +438,16 @@ function renderMessage(item) {
       card.appendChild(previewWrap);
       actions.appendChild(previewBtn);
 
-      if (chatPrefs.autoPreviewImages && (att.size || 0) <= AUTO_PREVIEW_MAX_BYTES) {
+      if (missingAttachmentIds.has(att.id)) {
+        markUnavailable();
+      } else if (chatPrefs.autoPreviewImages && (att.size || 0) <= AUTO_PREVIEW_MAX_BYTES) {
         loadPreview();
       }
+    } else if (missingAttachmentIds.has(att.id)) {
+      markUnavailable();
     }
 
-    const dl = document.createElement("button");
-    dl.type = "button";
-    dl.className = "btn btn--outline fs-12";
-    dl.textContent = "Download";
-    dl.dataset.attachmentId = att.id;
-    dl.dataset.attachmentKey = att.key;
-    dl.dataset.attachmentName = att.name || "file";
-    dl.dataset.attachmentChunks = String(att.chunks || 1);
-    dl.dataset.attachmentMime = safeMime || att.mime || "";
     actions.appendChild(dl);
-
     card.appendChild(actions);
     bubble.appendChild(card);
   } else {
@@ -751,6 +786,8 @@ async function initChat() {
 
   const savedDeleted = (await idbGet("prefs", "deleted_keys")) || [];
   deletedKeys = new Set(Array.isArray(savedDeleted) ? savedDeleted : []);
+  const savedMissingAtt = (await idbGet("prefs", "missing_att_ids")) || [];
+  missingAttachmentIds = new Set(Array.isArray(savedMissingAtt) ? savedMissingAtt : []);
   lastCursor = Number(await idbGet("prefs", cursorStorageKey())) || 0;
 
   const ownKeys = await ensureE2EEKeys();
@@ -1003,8 +1040,14 @@ document.addEventListener("click", async (e) => {
     a.download = att.name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (_err) {
-    showAttachError(att.name, "Failed verification.");
+  } catch (err) {
+    if (err && err.code === "NOT_FOUND") {
+      dlBtn.disabled = true;
+      dlBtn.textContent = "Unavailable";
+      showAttachError(att.name, "File is no longer stored on the server.");
+    } else {
+      showAttachError(att.name, "Failed verification.");
+    }
   }
 });
 
