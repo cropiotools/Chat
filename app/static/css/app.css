@@ -1060,6 +1060,9 @@ tr.row--hl { background: var(--accent-tint); }
 .att-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: 2px; }
 .att-preview { margin-top: var(--s-1); border-radius: var(--r-control); overflow: hidden; border: 1px solid var(--border); background: var(--surface-2); max-width: 280px; }
 .att-img { display: block; width: 100%; max-height: 240px; object-fit: contain; cursor: zoom-in; }
+.msg--me .filesize { color: inherit; opacity: .85; }
+.msg--me .bubble--file .btn--outline { background: rgba(255, 255, 255, .14); color: var(--on-bubble-me); border-color: rgba(255, 255, 255, .36); }
+.msg--me .bubble--file .btn--outline:hover:not(:disabled) { background: rgba(255, 255, 255, .24); }
 
 .lightbox { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: var(--s-4); }
 .lightbox__backdrop { position: absolute; inset: 0; background: var(--backdrop); }

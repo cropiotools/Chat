@@ -30,6 +30,7 @@ def test_uniform_404_and_security_headers(client):
         assert "noindex" in resp.headers["X-Robots-Tag"]
         assert "no-store" in resp.headers["Cache-Control"]
         assert "default-src 'none'" in resp.headers["Content-Security-Policy"]
+        assert "img-src 'self' data: blob:" in resp.headers["Content-Security-Policy"]
         assert "'wasm-unsafe-eval'" in resp.headers["Content-Security-Policy"]
         assert "'unsafe-eval'" not in resp.headers["Content-Security-Policy"]
         assert "Strict-Transport-Security" in resp.headers
