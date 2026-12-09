@@ -6,6 +6,7 @@ const hideToggle = document.getElementById("set-hide");
 const blurToggle = document.getElementById("set-blur");
 const titleToggle = document.getElementById("set-title");
 const notifToggle = document.getElementById("set-notif");
+const autopreviewToggle = document.getElementById("set-autopreview");
 const darkToggle = document.getElementById("set-dark");
 const lockSelect = document.getElementById("set-lock");
 const disappearSelect = document.getElementById("set-disappear");
@@ -18,6 +19,7 @@ async function initSettings() {
   if (blurToggle) blurToggle.checked = prefs.discreetBlur;
   if (titleToggle) titleToggle.checked = prefs.neutralTitle;
   if (notifToggle) notifToggle.checked = prefs.quietNotif;
+  if (autopreviewToggle) autopreviewToggle.checked = prefs.autoPreviewImages;
   if (darkToggle) darkToggle.checked = prefs.darkTheme;
   if (lockSelect) lockSelect.value = String(prefs.idleMinutes || 5);
 }
@@ -26,6 +28,7 @@ hideToggle?.addEventListener("change", () => savePrefs({ discreetHide: hideToggl
 blurToggle?.addEventListener("change", () => savePrefs({ discreetBlur: blurToggle.checked }));
 titleToggle?.addEventListener("change", () => savePrefs({ neutralTitle: titleToggle.checked }));
 notifToggle?.addEventListener("change", () => savePrefs({ quietNotif: notifToggle.checked }));
+autopreviewToggle?.addEventListener("change", () => savePrefs({ autoPreviewImages: autopreviewToggle.checked }));
 darkToggle?.addEventListener("change", () => savePrefs({ darkTheme: darkToggle.checked }));
 lockSelect?.addEventListener("change", () => savePrefs({ idleMinutes: Number(lockSelect.value) }));
 

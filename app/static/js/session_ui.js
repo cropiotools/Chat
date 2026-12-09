@@ -11,6 +11,7 @@ export async function loadPrefs() {
     discreetBlur: saved.discreetBlur ?? true,
     neutralTitle: saved.neutralTitle ?? false,
     quietNotif: saved.quietNotif ?? false,
+    autoPreviewImages: saved.autoPreviewImages ?? true,
     darkTheme: saved.darkTheme ?? false,
     idleMinutes: saved.idleMinutes ?? 5,
   };

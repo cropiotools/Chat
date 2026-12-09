@@ -20,6 +20,9 @@
       <span class="chatbar__sub">Messages are encrypted on your device</span>
     </div>
     <div class="topbar__end">
+      <button id="select-toggle-btn" class="btn btn--outline chatbar__verify" type="button" aria-pressed="false">
+        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Select</span>
+      </button>
       <button id="mobile-lock-btn" class="icon-btn only-mobile" type="button" aria-label="Lock now">
         <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
       </button>
@@ -39,7 +42,36 @@
     </div>
   </div>
 
+  <div id="typing-indicator" class="typing chat-typing is-hidden" role="status" aria-live="polite">
+    <span class="typing__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span id="typing-text">Typing</span>
+  </div>
+
+  <div id="select-bar" class="selectbar is-hidden" role="region" aria-label="Message selection actions">
+    <span id="select-count" class="selectbar__count">0 selected</span>
+    <span id="select-hint" class="selectbar__hint muted fs-12 is-hidden"></span>
+    <div class="selectbar__actions">
+      <button id="select-delete-me" class="btn btn--outline fs-12" type="button" disabled>Delete for me</button>
+      <button id="select-delete-all" class="btn btn--danger fs-12 is-hidden" type="button" disabled>Delete for everyone</button>
+      <button id="select-cancel" class="btn btn--quiet fs-12" type="button">Cancel</button>
+    </div>
+  </div>
+
   <div id="attach-error" class="composer__note error-slot" role="alert" aria-live="polite"></div>
+
+  <div id="img-lightbox" class="lightbox is-hidden" role="dialog" aria-modal="true" aria-label="Image preview">
+    <div class="lightbox__backdrop" data-close-lightbox="1"></div>
+    <div class="lightbox__panel">
+      <div class="lightbox__bar">
+        <span id="lightbox-name" class="filename"></span>
+        <div class="lightbox__actions">
+          <button id="lightbox-download" class="btn btn--outline fs-12" type="button">Download</button>
+          <button id="lightbox-close" class="btn btn--quiet fs-12" type="button" aria-label="Close preview">Close</button>
+        </div>
+      </div>
+      <img id="lightbox-img" class="lightbox__img" alt="">
+    </div>
+  </div>
 
   <form id="chat-composer" class="composer composer--stack" novalidate>
     <div id="attach-chip" class="attach is-hidden">

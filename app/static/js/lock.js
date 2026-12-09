@@ -1,14 +1,15 @@
-// Lock screen (S08): passkey unlock without leaking names or chat content.
+// Lock screen (S08): passkey or passphrase unlock without leaking names or chat content.
+
+import { deriveVaultSecrets, fromB64u } from "./crypto.js";
 
 const btn = document.getElementById("unlock-btn");
+const ppForm = document.getElementById("unlock-passphrase-form");
+const ppInput = document.getElementById("unlock-passphrase");
+const ppBtn = document.getElementById("unlock-passphrase-btn");
 const errSlot = document.getElementById("lock-error");
 
 function b64uToBuf(b64u) {
-  const pad = "=".repeat((4 - (b64u.length % 4)) % 4);
-  const bin = atob(b64u.replace(/-/g, "+").replace(/_/g, "/") + pad);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return bytes.buffer;
+  return fromB64u(b64u).buffer;
 }
 
 function bufToB64u(buf) {
@@ -18,19 +19,25 @@ function bufToB64u(buf) {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+async function getSessionCsrf() {
+  const sResp = await fetch("/v1/auth/session");
+  if (sResp.status === 404) {
+    window.location.assign("/signin");
+    return null;
+  }
+  const sData = await sResp.json();
+  return sData.csrf_token;
+}
+
 if (btn) {
   btn.addEventListener("click", async () => {
     if (errSlot) errSlot.textContent = "";
     try {
-      const sResp = await fetch("/v1/auth/session");
-      if (sResp.status === 404) {
-        window.location.assign("/signin");
-        return;
-      }
-      const sData = await sResp.json();
+      const csrf = await getSessionCsrf();
+      if (!csrf) return;
       const optResp = await fetch("/v1/auth/step-up/options", {
         method: "POST",
-        headers: { "X-CSRF-Token": sData.csrf_token, "Content-Type": "application/json" },
+        headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
       });
       const optBody = await optResp.json();
       const pk = optBody.options;
@@ -41,7 +48,7 @@ if (btn) {
       const cred = await navigator.credentials.get({ publicKey: pk });
       const verResp = await fetch("/v1/auth/step-up", {
         method: "POST",
-        headers: { "X-CSRF-Token": sData.csrf_token, "Content-Type": "application/json" },
+        headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
         body: JSON.stringify({
           challenge_id: optBody.challenge_id,
           credential: {
@@ -64,6 +71,49 @@ if (btn) {
       }
     } catch (_e) {
       if (errSlot) errSlot.textContent = "Passkey unlock was cancelled.";
+    }
+  });
+}
+
+if (ppForm && ppInput) {
+  ppForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (errSlot) errSlot.textContent = "";
+    const pass = ppInput.value;
+    if (!pass) {
+      if (errSlot) errSlot.textContent = "Enter your master passphrase.";
+      return;
+    }
+    if (ppBtn) ppBtn.disabled = true;
+    try {
+      const csrf = await getSessionCsrf();
+      if (!csrf) return;
+      const pResp = await fetch("/v1/auth/unlock/params", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+      });
+      const pData = await pResp.json().catch(() => ({}));
+      if (!pResp.ok || !pData.has_vault || !pData.kdf_salt) {
+        if (errSlot) errSlot.textContent = "Passphrase unlock is not set up on this account.";
+        return;
+      }
+      const { authProofB64 } = await deriveVaultSecrets(pass, fromB64u(pData.kdf_salt));
+      const vResp = await fetch("/v1/auth/unlock/passphrase", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+        body: JSON.stringify({ auth_proof: authProofB64 }),
+      });
+      if (vResp.ok) {
+        ppInput.value = "";
+        window.location.assign("/chat");
+        return;
+      }
+      const errData = await vResp.json().catch(() => ({}));
+      if (errSlot) errSlot.textContent = errData.error || "Passphrase did not match.";
+    } catch (_e) {
+      if (errSlot) errSlot.textContent = "Could not verify passphrase.";
+    } finally {
+      if (ppBtn) ppBtn.disabled = false;
     }
   });
 }

@@ -29,15 +29,179 @@ const formEl = document.getElementById("chat-composer");
 const inputEl = document.getElementById("chat-input");
 const verifyBadge = document.getElementById("verify-badge");
 const bannerSlot = document.getElementById("chat-banner");
+const typingEl = document.getElementById("typing-indicator");
+const typingTextEl = document.getElementById("typing-text");
+const selectToggleBtn = document.getElementById("select-toggle-btn");
+const selectBar = document.getElementById("select-bar");
+const selectCountEl = document.getElementById("select-count");
+const selectHintEl = document.getElementById("select-hint");
+const selectDeleteMeBtn = document.getElementById("select-delete-me");
+const selectDeleteAllBtn = document.getElementById("select-delete-all");
+const selectCancelBtn = document.getElementById("select-cancel");
+const lightboxEl = document.getElementById("img-lightbox");
+const lightboxImg = document.getElementById("lightbox-img");
+const lightboxName = document.getElementById("lightbox-name");
+const lightboxDlBtn = document.getElementById("lightbox-download");
+const lightboxCloseBtn = document.getElementById("lightbox-close");
 
 let convState = null;
 let lastCursor = 0;
 let pollCount = 0;
 let vaultSyncTimer = null;
 let canSyncVaultBackup = false;
+let chatPrefs = { autoPreviewImages: true };
+let selectMode = false;
+let lastTypingSentAt = 0;
+let typingStopTimer = null;
+let activeLightboxAtt = null;
 const seenIds = new Set();
 const itemMap = new Map();
+const selectedKeys = new Set();
+const previewUrlCache = new Map();
 let deletedKeys = new Set();
+
+const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const AUTO_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
+
+function getSafeImageMime(att) {
+  if (!att) return null;
+  const rawMime = String(att.mime || "").toLowerCase().split(";")[0].trim();
+  if (SAFE_IMAGE_MIMES.has(rawMime)) return rawMime;
+  const name = String(att.name || "").toLowerCase();
+  if (name.endsWith(".png")) return "image/png";
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".gif")) return "image/gif";
+  return null;
+}
+
+async function decryptAttachmentBlob(att, mime = "application/octet-stream") {
+  const resp = await fetch(`/v1/attachments/${att.id}`);
+  if (!resp.ok) throw new Error("Download failed.");
+  const cipherBytes = new Uint8Array(await resp.arrayBuffer());
+  const plainBytes = await decryptAttachmentFrames(
+    att.key,
+    att.id,
+    Number(att.chunks || 1),
+    cipherBytes
+  );
+  return new Blob([plainBytes], { type: mime });
+}
+
+async function getPreviewObjectUrl(att, safeMime) {
+  if (previewUrlCache.has(att.id)) return previewUrlCache.get(att.id);
+  const blob = await decryptAttachmentBlob(att, safeMime);
+  const url = URL.createObjectURL(blob);
+  previewUrlCache.set(att.id, url);
+  return url;
+}
+
+function closeLightbox() {
+  if (!lightboxEl) return;
+  lightboxEl.classList.add("is-hidden");
+  if (lightboxImg) lightboxImg.removeAttribute("src");
+  activeLightboxAtt = null;
+}
+
+function openLightbox(att, url) {
+  if (!lightboxEl || !lightboxImg) return;
+  activeLightboxAtt = att;
+  lightboxImg.src = url;
+  lightboxImg.alt = att.name || "Image preview";
+  if (lightboxName) lightboxName.textContent = att.name || "Image preview";
+  lightboxEl.classList.remove("is-hidden");
+}
+
+function updateSelectUI() {
+  if (!threadEl) return;
+  threadEl.classList.toggle("is-selecting", selectMode);
+  if (selectToggleBtn) {
+    selectToggleBtn.setAttribute("aria-pressed", selectMode ? "true" : "false");
+  }
+  if (!selectBar) return;
+  selectBar.classList.toggle("is-hidden", !selectMode);
+  if (!selectMode) return;
+
+  const count = selectedKeys.size;
+  if (selectCountEl) selectCountEl.textContent = `${count} selected`;
+  if (selectDeleteMeBtn) selectDeleteMeBtn.disabled = count === 0;
+
+  let allMine = count > 0;
+  let hasReceived = false;
+  for (const key of selectedKeys) {
+    const it = itemMap.get(key);
+    if (!it || !convState || it.sender_account_id !== convState.self.id) {
+      allMine = false;
+      hasReceived = true;
+      break;
+    }
+  }
+  if (selectDeleteAllBtn) {
+    selectDeleteAllBtn.classList.toggle("is-hidden", !allMine);
+    selectDeleteAllBtn.disabled = !allMine;
+  }
+  if (selectHintEl) {
+    const showHint = count > 0 && hasReceived;
+    selectHintEl.classList.toggle("is-hidden", !showHint);
+    selectHintEl.textContent = showHint
+      ? "Received messages can only be deleted for you."
+      : "";
+  }
+}
+
+function setMessageSelected(msgEl, key, checked) {
+  if (checked) {
+    selectedKeys.add(key);
+  } else {
+    selectedKeys.delete(key);
+  }
+  msgEl.classList.toggle("is-selected", checked);
+  const cb = msgEl.querySelector(".msg__checkbox");
+  if (cb) cb.checked = checked;
+  updateSelectUI();
+}
+
+function exitSelectMode() {
+  selectMode = false;
+  selectedKeys.clear();
+  if (threadEl) {
+    for (const node of threadEl.querySelectorAll(".msg.is-selected")) {
+      node.classList.remove("is-selected");
+      const cb = node.querySelector(".msg__checkbox");
+      if (cb) cb.checked = false;
+    }
+  }
+  updateSelectUI();
+}
+
+function updateTypingBanner(isTyping) {
+  if (!typingEl) return;
+  if (isTyping && convState) {
+    if (typingTextEl) {
+      const partnerName = convState.partner ? convState.partner.display_name : "Partner";
+      typingTextEl.textContent = `${partnerName} is typing`;
+    }
+    typingEl.classList.remove("is-hidden");
+  } else {
+    typingEl.classList.add("is-hidden");
+  }
+}
+
+async function sendTypingSignal(isTyping) {
+  if (!convState) return;
+  try {
+    await fetch("/v1/typing", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: convState.conversation_id,
+        typing: Boolean(isTyping),
+      }),
+    });
+  } catch (_err) {
+    // Non-fatal ephemeral indicator.
+  }
+}
 
 function cursorStorageKey() {
   return convState ? `cursor:${convState.self.device_id}:${convState.conversation_id}` : "";
@@ -64,6 +228,7 @@ async function removeMessageLocally(targetKey, existingItem = null) {
   await markKeyDeleted(targetKey);
   seenIds.delete(targetKey);
   itemMap.delete(targetKey);
+  selectedKeys.delete(targetKey);
   if (threadEl) {
     for (const node of Array.from(threadEl.children)) {
       if (node.dataset && node.dataset.msgKey === targetKey) {
@@ -72,31 +237,41 @@ async function removeMessageLocally(targetKey, existingItem = null) {
     }
   }
   updateEmptyState();
+  updateSelectUI();
   scheduleVaultBackupSync();
 }
 
-async function deleteMessage(item) {
-  if (!item || !item.idempotency_key || !convState) return;
-  const targetKey = item.idempotency_key;
-  const isMe = item.sender_account_id === convState.self.id;
-  await removeMessageLocally(targetKey, item);
-  if (!isMe) return;
+async function deleteSelectedMessages(forEveryone = false) {
+  if (!convState || selectedKeys.size === 0) return;
+  const keys = Array.from(selectedKeys);
+  const items = keys.map((k) => itemMap.get(k)).filter(Boolean);
+  const allMine =
+    items.length === keys.length &&
+    items.every((it) => it.sender_account_id === convState.self.id);
+
+  for (const key of keys) {
+    await removeMessageLocally(key, itemMap.get(key) || null);
+  }
+  exitSelectMode();
+
+  if (!forEveryone || !allMine) return;
   try {
     await fetch("/v1/messages/delete", {
       method: "POST",
       headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
       body: JSON.stringify({
         conversation_id: convState.conversation_id,
-        idempotency_key: targetKey,
+        idempotency_keys: keys,
       }),
     });
     await sendEncryptedPayload({
       v: 1,
       type: "delete",
-      target_key: targetKey,
+      target_keys: keys,
+      target_key: keys[0],
     });
   } catch (_err) {
-    // Local deletion already succeeded; network sync can be retried later.
+    // Local deletion already succeeded; network sync can retry if needed.
   }
 }
 
@@ -150,24 +325,96 @@ function renderMessage(item) {
 
   if (item.attachment) {
     bubble.classList.add("bubble--file");
+    const att = item.attachment;
+    const card = document.createElement("div");
+    card.className = "att-card";
+
     const info = document.createElement("span");
     info.className = "fileinfo";
     const fname = document.createElement("span");
     fname.className = "filename";
-    fname.textContent = item.attachment.name || "Encrypted file";
+    fname.textContent = att.name || "Encrypted file";
     const fsize = document.createElement("span");
     fsize.className = "filesize";
-    fsize.textContent = `${Math.max(1, Math.round((item.attachment.size || 0) / 1024))} KB`;
+    fsize.textContent = `${Math.max(1, Math.round((att.size || 0) / 1024))} KB`;
+    info.append(fname, fsize);
+    card.appendChild(info);
+
+    const actions = document.createElement("div");
+    actions.className = "att-actions";
+    const safeMime = getSafeImageMime(att);
+
+    if (safeMime) {
+      const previewWrap = document.createElement("div");
+      previewWrap.className = "att-preview is-hidden";
+      const img = document.createElement("img");
+      img.className = "att-img";
+      img.alt = att.name || "Image preview";
+      previewWrap.appendChild(img);
+
+      const previewBtn = document.createElement("button");
+      previewBtn.type = "button";
+      previewBtn.className = "btn btn--outline fs-12";
+      previewBtn.textContent = "Preview";
+
+      const loadPreview = async () => {
+        if (!previewWrap.classList.contains("is-hidden")) {
+          previewWrap.classList.add("is-hidden");
+          previewBtn.textContent = "Preview";
+          return;
+        }
+        if (img.dataset.loaded === "1" && img.src) {
+          previewWrap.classList.remove("is-hidden");
+          previewBtn.textContent = "Hide preview";
+          return;
+        }
+        previewBtn.disabled = true;
+        previewBtn.textContent = "Loading...";
+        try {
+          const objUrl = await getPreviewObjectUrl(att, safeMime);
+          img.src = objUrl;
+          img.dataset.loaded = "1";
+          previewWrap.classList.remove("is-hidden");
+          previewBtn.textContent = "Hide preview";
+        } catch (_err) {
+          previewBtn.textContent = "Preview failed";
+        } finally {
+          previewBtn.disabled = false;
+        }
+      };
+
+      previewBtn.addEventListener("click", (e) => {
+        if (selectMode) return;
+        e.stopPropagation();
+        loadPreview();
+      });
+      img.addEventListener("click", (e) => {
+        if (selectMode) return;
+        e.stopPropagation();
+        if (img.src) openLightbox(att, img.src);
+      });
+
+      card.appendChild(previewWrap);
+      actions.appendChild(previewBtn);
+
+      if (chatPrefs.autoPreviewImages && (att.size || 0) <= AUTO_PREVIEW_MAX_BYTES) {
+        loadPreview();
+      }
+    }
+
     const dl = document.createElement("button");
     dl.type = "button";
     dl.className = "btn btn--outline fs-12";
     dl.textContent = "Download";
-    dl.dataset.attachmentId = item.attachment.id;
-    dl.dataset.attachmentKey = item.attachment.key;
-    dl.dataset.attachmentName = item.attachment.name || "file";
-    dl.dataset.attachmentChunks = String(item.attachment.chunks || 1);
-    info.append(fname, fsize, dl);
-    bubble.appendChild(info);
+    dl.dataset.attachmentId = att.id;
+    dl.dataset.attachmentKey = att.key;
+    dl.dataset.attachmentName = att.name || "file";
+    dl.dataset.attachmentChunks = String(att.chunks || 1);
+    dl.dataset.attachmentMime = safeMime || att.mime || "";
+    actions.appendChild(dl);
+
+    card.appendChild(actions);
+    bubble.appendChild(card);
   } else {
     const veil = document.createElement("span");
     veil.className = "veil";
@@ -179,7 +426,11 @@ function renderMessage(item) {
       if (hideTimer) clearTimeout(hideTimer);
       hideTimer = setTimeout(() => veil.classList.remove("is-revealed"), 8000);
     };
-    veil.addEventListener("click", reveal);
+    veil.addEventListener("click", (e) => {
+      if (selectMode) return;
+      e.stopPropagation();
+      reveal();
+    });
     veil.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -191,24 +442,28 @@ function renderMessage(item) {
 
   const meta = document.createElement("p");
   meta.className = "msg__meta";
+  const selectLabel = document.createElement("label");
+  selectLabel.className = "msg__select";
+  const selectCb = document.createElement("input");
+  selectCb.type = "checkbox";
+  selectCb.className = "msg__checkbox";
+  selectCb.setAttribute("aria-label", "Select message");
+  selectCb.addEventListener("click", (e) => e.stopPropagation());
+  selectCb.addEventListener("change", () => {
+    setMessageSelected(msg, item.idempotency_key, selectCb.checked);
+  });
+  selectLabel.appendChild(selectCb);
+
   const metaText = document.createElement("span");
   metaText.textContent = `${formatTime(item.sent_at || item.server_received_at)} · ${
     isMe ? "Sent" : "Delivered"
   }`;
-  const delBtn = document.createElement("button");
-  delBtn.type = "button";
-  delBtn.className = "msg__del";
-  delBtn.setAttribute("aria-label", "Delete message");
-  delBtn.title = isMe ? "Delete for everyone" : "Delete on this device";
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "icon");
-  svg.setAttribute("aria-hidden", "true");
-  const useEl = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  useEl.setAttribute("href", "#i-trash");
-  svg.appendChild(useEl);
-  delBtn.appendChild(svg);
-  delBtn.addEventListener("click", () => deleteMessage(item));
-  meta.append(metaText, delBtn);
+  meta.append(selectLabel, metaText);
+
+  msg.addEventListener("click", () => {
+    if (!selectMode) return;
+    setMessageSelected(msg, item.idempotency_key, !selectedKeys.has(item.idempotency_key));
+  });
 
   msg.append(sender, bubble, meta);
   // Insert in timestamp order so synced history interleaves cleanly.
@@ -398,10 +653,16 @@ async function fetchNewMessages() {
           continue;
         }
         if (plain.type === "delete") {
-          const targetKey = plain.target_key;
-          const existing = itemMap.get(targetKey);
-          if (!existing || existing.sender_account_id === env.sender_account_id) {
-            await removeMessageLocally(targetKey, existing);
+          const targets = Array.isArray(plain.target_keys)
+            ? plain.target_keys
+            : plain.target_key
+              ? [plain.target_key]
+              : [];
+          for (const targetKey of targets) {
+            const existing = itemMap.get(targetKey);
+            if (!existing || existing.sender_account_id === env.sender_account_id) {
+              await removeMessageLocally(targetKey, existing);
+            }
           }
           continue;
         }
@@ -428,6 +689,7 @@ async function fetchNewMessages() {
     if (lastCursor > prevCursor && cursorStorageKey()) {
       await idbSet("prefs", cursorStorageKey(), lastCursor);
     }
+    updateTypingBanner(Boolean(data.partner_typing));
     if (pollCount > 0 && pollCount % 3 === 0) {
       await syncHistoryToOwnDevices(true);
     }
@@ -473,8 +735,8 @@ export async function sendEncryptedPayload(payloadObj) {
 
 async function initChat() {
   if (!threadEl) return;
-  const prefs = await loadPrefs();
-  document.querySelector(".chat-frame")?.classList.toggle("veil--off", !prefs.discreetHide);
+  chatPrefs = await loadPrefs();
+  document.querySelector(".chat-frame")?.classList.toggle("veil--off", !chatPrefs.discreetHide);
 
   const curResp = await fetch("/v1/conversations/current");
   if (!curResp.ok) return;
@@ -505,10 +767,35 @@ async function initChat() {
   setInterval(() => {
     pollCount += 1;
     fetchNewMessages();
-  }, 4000);
+  }, 2500);
 }
 
 if (formEl && inputEl) {
+  inputEl.addEventListener("input", () => {
+    const hasText = inputEl.value.trim().length > 0;
+    if (typingStopTimer) clearTimeout(typingStopTimer);
+    if (!hasText) {
+      lastTypingSentAt = 0;
+      sendTypingSignal(false);
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTypingSentAt >= 2500) {
+      lastTypingSentAt = now;
+      sendTypingSignal(true);
+    }
+    typingStopTimer = setTimeout(() => {
+      lastTypingSentAt = 0;
+      sendTypingSignal(false);
+    }, 4500);
+  });
+
+  inputEl.addEventListener("blur", () => {
+    if (typingStopTimer) clearTimeout(typingStopTimer);
+    lastTypingSentAt = 0;
+    sendTypingSignal(false);
+  });
+
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -520,6 +807,8 @@ if (formEl && inputEl) {
     e.preventDefault();
     const text = inputEl.value.trim();
     if (!text) return;
+    if (typingStopTimer) clearTimeout(typingStopTimer);
+    lastTypingSentAt = 0;
     inputEl.disabled = true;
     try {
       await sendEncryptedPayload({
@@ -537,6 +826,47 @@ if (formEl && inputEl) {
     }
   });
 }
+
+selectToggleBtn?.addEventListener("click", () => {
+  if (selectMode) {
+    exitSelectMode();
+  } else {
+    selectMode = true;
+    updateSelectUI();
+  }
+});
+selectCancelBtn?.addEventListener("click", exitSelectMode);
+selectDeleteMeBtn?.addEventListener("click", () => deleteSelectedMessages(false));
+selectDeleteAllBtn?.addEventListener("click", () => deleteSelectedMessages(true));
+
+lightboxCloseBtn?.addEventListener("click", closeLightbox);
+lightboxEl?.addEventListener("click", (e) => {
+  if (e.target && e.target.dataset && e.target.dataset.closeLightbox === "1") {
+    closeLightbox();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && lightboxEl && !lightboxEl.classList.contains("is-hidden")) {
+    closeLightbox();
+  }
+});
+lightboxDlBtn?.addEventListener("click", async () => {
+  if (!activeLightboxAtt) return;
+  try {
+    const blob = await decryptAttachmentBlob(
+      activeLightboxAtt,
+      getSafeImageMime(activeLightboxAtt) || "application/octet-stream"
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = activeLightboxAtt.name || "file";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (_err) {
+    showAttachError(activeLightboxAtt.name || "file", "Failed verification.");
+  }
+});
 
 // Phase 4: Encrypted chunked attachment upload + download + G4 error states.
 const attachBtn = document.getElementById("attach-btn");
@@ -642,6 +972,7 @@ attachInput?.addEventListener("change", async () => {
         id: initBody.attachment_id,
         key: toB64u(fileKey),
         name: file.name,
+        mime: file.type || "",
         size: file.size,
         chunks: numChunks,
       },
@@ -653,25 +984,27 @@ attachInput?.addEventListener("change", async () => {
 });
 
 document.addEventListener("click", async (e) => {
+  if (selectMode) return;
   const dlBtn = e.target.closest("[data-attachment-id]");
   if (!dlBtn) return;
-  const attId = dlBtn.dataset.attachmentId;
-  const attKey = dlBtn.dataset.attachmentKey;
-  const attName = dlBtn.dataset.attachmentName || "file";
-  const chunks = Number(dlBtn.dataset.attachmentChunks || "1");
+  e.stopPropagation();
+  const att = {
+    id: dlBtn.dataset.attachmentId,
+    key: dlBtn.dataset.attachmentKey,
+    name: dlBtn.dataset.attachmentName || "file",
+    chunks: Number(dlBtn.dataset.attachmentChunks || "1"),
+    mime: dlBtn.dataset.attachmentMime || "",
+  };
   try {
-    const resp = await fetch(`/v1/attachments/${attId}`);
-    if (!resp.ok) throw new Error("Download failed.");
-    const cipherBytes = new Uint8Array(await resp.arrayBuffer());
-    const plainBytes = await decryptAttachmentFrames(attKey, attId, chunks, cipherBytes);
-    const url = URL.createObjectURL(new Blob([plainBytes]));
+    const blob = await decryptAttachmentBlob(att, att.mime || "application/octet-stream");
+    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = attName;
+    a.download = att.name;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (_err) {
-    showAttachError(attName, "Failed verification.");
+    showAttachError(att.name, "Failed verification.");
   }
 });
 

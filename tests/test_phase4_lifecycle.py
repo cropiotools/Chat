@@ -361,3 +361,109 @@ def test_account_vault_passphrase_office_login_and_db_backups(app):
         ).status_code
         == 403
     )
+
+    # Lock screen supports Passkey + Passphrase unlock while leaking zero product/person names.
+    lock_r = office.get("/lock", base_url="https://localhost:5000")
+    assert lock_r.status_code == 200
+    assert b"Duet" not in lock_r.data
+    assert b"Aditi" not in lock_r.data
+    assert b"Meera" not in lock_r.data
+    assert b"unlock-btn" in lock_r.data
+    assert b"unlock-passphrase-form" in lock_r.data
+
+    up_params = office.post(
+        "/v1/auth/unlock/params",
+        headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert up_params.status_code == 200
+    assert _b64u_dec(up_params.get_json()["kdf_salt"]) == kdf_salt
+
+    assert (
+        office.post(
+            "/v1/auth/unlock/passphrase",
+            headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+            json={"auth_proof": _b64u(b"X" * 32)},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 401
+    )
+    up_ok = office.post(
+        "/v1/auth/unlock/passphrase",
+        headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+        json={"auth_proof": _b64u(auth_proof)},
+        base_url="https://localhost:5000",
+    )
+    assert up_ok.status_code == 200
+    assert up_ok.get_json()["redirect"] == "/chat"
+    # Unlocking with passphrase still does NOT bypass passkey-only step-up.
+    assert (
+        office.post(
+            "/v1/invitations",
+            headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 403
+    )
+
+    # Typing status relays content-free signal between partner and sender.
+    conv_id = oc.get("/v1/conversations/current", base_url="https://localhost:5000").get_json()[
+        "conversation_id"
+    ]
+    assert (
+        office.post(
+            "/v1/typing",
+            headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+            json={"conversation_id": conv_id, "typing": True},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 200
+    )
+    assert pc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_typing"] is True
+    assert (
+        office.post(
+            "/v1/typing",
+            headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+            json={"conversation_id": conv_id, "typing": False},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 200
+    )
+    assert pc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_typing"] is False
+
+    # Batch multi-select delete: sender can delete own messages for everyone; partner cannot.
+    for msg_key in ("del-k1", "del-k2"):
+        assert (
+            office.post(
+                "/v1/messages",
+                headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+                json={
+                    "conversation_id": conv_id,
+                    "idempotency_key": msg_key,
+                    "protocol_version": 1,
+                    "envelopes": [
+                        {"recipient_device_id": ctx["partner"]["dev_id"], "ciphertext": _b64u(b"enc-1")},
+                    ],
+                },
+                base_url="https://localhost:5000",
+            ).status_code
+            == 201
+        )
+    # Partner tries to delete sender's messages -> 0 deleted server-side.
+    p_del = pc.post(
+        "/v1/messages/delete",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "idempotency_keys": ["del-k1", "del-k2"]},
+        base_url="https://localhost:5000",
+    )
+    assert p_del.status_code == 200
+    assert p_del.get_json()["deleted"] == 0
+    # Sender deletes own selected messages -> deleted == 2.
+    o_del = office.post(
+        "/v1/messages/delete",
+        headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "idempotency_keys": ["del-k1", "del-k2"]},
+        base_url="https://localhost:5000",
+    )
+    assert o_del.status_code == 200
+    assert o_del.get_json()["deleted"] == 2

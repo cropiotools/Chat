@@ -18,11 +18,23 @@
   <section class="lockcard" aria-labelledby="s8t">
     <span class="lockcard__icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
     <h1 id="s8t">Locked</h1>
-    <p>Unlock with your passkey to continue.</p>
+    <p>Unlock with your passkey{% if has_vault %} or passphrase{% endif %} to continue.</p>
     <div id="lock-error" class="error-text" role="alert" aria-live="polite"></div>
     <button id="unlock-btn" class="btn btn--primary btn--block" type="button">
-      <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Unlock
+      <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Unlock with passkey
     </button>
+    {% if has_vault %}
+    <div class="divider"><span>or</span></div>
+    <form id="unlock-passphrase-form" class="card--stack" novalidate>
+      <div class="field">
+        <label for="unlock-passphrase">Master passphrase</label>
+        <input id="unlock-passphrase" class="input" type="password" autocomplete="current-password" placeholder="Enter your passphrase" required>
+      </div>
+      <button id="unlock-passphrase-btn" class="btn btn--outline btn--block" type="submit">
+        Unlock with passphrase
+      </button>
+    </form>
+    {% endif %}
   </section>
 </main>
 {% endblock %}

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -10,7 +12,7 @@ from flask import Blueprint, g, jsonify, render_template, request
 from sqlalchemy import delete, select
 
 from app.extensions import db, limiter, socketio
-from app.models.account import Account
+from app.models.account import Account, AccountVault
 from app.models.device import Device
 from app.models.messaging import Conversation, ConversationMember, MessageEnvelope
 from app.security.decorators import require_auth
@@ -95,7 +97,41 @@ def verify_page():
 @require_auth(require_trusted_device=False)
 def lock_page():
     """S08 Lock screen — zero product name, zero person names, zero chat text."""
-    return render_template("chat/lock.html")
+    has_vault = db.session.get(AccountVault, g.current_account.id) is not None
+    return render_template("chat/lock.html", has_vault=has_vault)
+
+
+_TYPING_LOCK = threading.Lock()
+_TYPING_UNTIL: dict[tuple[str, str], float] = {}
+_TYPING_TTL_SECONDS = 6.0
+
+
+def _set_typing(conv_id: uuid.UUID, account_id: uuid.UUID, is_typing: bool) -> None:
+    now = time.monotonic()
+    key = (str(conv_id), str(account_id))
+    with _TYPING_LOCK:
+        stale = [k for k, exp in _TYPING_UNTIL.items() if exp <= now]
+        for k in stale:
+            _TYPING_UNTIL.pop(k, None)
+        if is_typing:
+            _TYPING_UNTIL[key] = now + _TYPING_TTL_SECONDS
+        else:
+            _TYPING_UNTIL.pop(key, None)
+
+
+def _is_partner_typing(conv_id: uuid.UUID, partner: Account | None) -> bool:
+    if partner is None:
+        return False
+    now = time.monotonic()
+    key = (str(conv_id), str(partner.id))
+    with _TYPING_LOCK:
+        exp = _TYPING_UNTIL.get(key)
+        if exp is None:
+            return False
+        if exp <= now:
+            _TYPING_UNTIL.pop(key, None)
+            return False
+        return True
 
 
 @messages_bp.get("/panic")
@@ -110,7 +146,7 @@ def panic_page():
 @require_auth(require_trusted_device=True)
 def settings_page():
     """S15 Settings page (discreet mode, notifications, disappearing messages, theme, lock)."""
-    conv, _partner = ensure_room_conversation(g.current_account)
+    conv, partner = ensure_room_conversation(g.current_account)
     disappear = getattr(conv, "disappear_after_seconds", 0) or 0
     return render_template(
         "settings/index.html",
@@ -183,7 +219,7 @@ def list_messages():
         return jsonify({"error": "Invalid cursor."}), 400
     limit = min(max(int(request.args.get("limit", "100") or 100), 1), 100)
 
-    conv, _partner = ensure_room_conversation(g.current_account)
+    conv, partner = ensure_room_conversation(g.current_account)
     member = db.session.get(ConversationMember, (conv.id, g.current_account.id))
     if member is None or member.status != "active":
         return uniform_404()
@@ -221,7 +257,13 @@ def list_messages():
         for env, _dev, acc in rows
     ]
     next_cursor = items[-1]["server_seq"] if items else cursor
-    return jsonify({"messages": items, "next_cursor": next_cursor})
+    return jsonify(
+        {
+            "messages": items,
+            "next_cursor": next_cursor,
+            "partner_typing": _is_partner_typing(conv.id, partner),
+        }
+    )
 
 
 @messages_bp.post("/v1/messages")
@@ -328,6 +370,7 @@ def send_message():
         notify_devices.append(rec_dev_id)
 
     db.session.commit()
+    _set_typing(conv.id, g.current_account.id, False)
 
     for rec_dev_id in notify_devices:
         socketio.emit(
@@ -399,15 +442,59 @@ def set_disappearing_messages(conv_id: uuid.UUID):
     return jsonify({"ok": True, "disappear_after_seconds": secs}), 200
 
 
+@messages_bp.post("/v1/typing")
+@require_auth(require_trusted_device=True)
+@limiter.limit("120 per minute")
+def set_typing_status():
+    """Relay ephemeral content-free typing indicator for active conversation members."""
+    data = request.get_json(silent=True) or {}
+    conv_id_raw = data.get("conversation_id")
+    if not conv_id_raw:
+        return jsonify({"error": "Invalid typing payload."}), 400
+    try:
+        conv_id = uuid.UUID(conv_id_raw)
+    except ValueError:
+        return jsonify({"error": "Invalid conversation."}), 400
+
+    member = db.session.get(ConversationMember, (conv_id, g.current_account.id))
+    if member is None or member.status != "active":
+        return uniform_404()
+
+    is_typing = bool(data.get("typing", True))
+    _set_typing(conv_id, g.current_account.id, is_typing)
+
+    conv, partner = ensure_room_conversation(g.current_account)
+    if partner is not None and conv.id == conv_id:
+        partner_devices = db.session.scalars(
+            select(Device).where(Device.account_id == partner.id, Device.state == "trusted")
+        ).all()
+        for dev in partner_devices:
+            socketio.emit(
+                "typing.update",
+                {"conversation_id": str(conv.id), "typing": is_typing},
+                namespace="/v1/realtime",
+                to=f"device:{dev.id}",
+            )
+    return jsonify({"ok": True}), 200
+
+
 @messages_bp.post("/v1/messages/delete")
 @require_auth(require_trusted_device=True)
 @limiter.limit("60 per minute")
 def delete_message_envelopes():
-    """Delete sender's encrypted message envelopes from server relay."""
+    """Delete sender's own encrypted message envelopes from server relay (never received ones)."""
     data = request.get_json(silent=True) or {}
     conv_id_raw = data.get("conversation_id")
-    idempotency_key = (data.get("idempotency_key") or "").strip()
-    if not conv_id_raw or not idempotency_key:
+    raw_keys = data.get("idempotency_keys")
+    single_key = (data.get("idempotency_key") or "").strip()
+    if isinstance(raw_keys, list):
+        keys = [str(k).strip() for k in raw_keys if str(k).strip()][:100]
+    elif single_key:
+        keys = [single_key]
+    else:
+        keys = []
+
+    if not conv_id_raw or not keys:
         return jsonify({"error": "Invalid delete request."}), 400
     try:
         conv_id = uuid.UUID(conv_id_raw)
@@ -427,7 +514,7 @@ def delete_message_envelopes():
     res = db.session.execute(
         delete(MessageEnvelope).where(
             MessageEnvelope.conversation_id == conv_id,
-            MessageEnvelope.idempotency_key == idempotency_key,
+            MessageEnvelope.idempotency_key.in_(keys),
             MessageEnvelope.sender_device_id.in_(own_device_ids),
         )
     )

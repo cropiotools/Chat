@@ -826,3 +826,51 @@ def passphrase_login():
     )
     set_session_cookie(resp, raw_sid)
     return resp
+
+
+@auth_bp.post("/v1/auth/unlock/params")
+@require_auth(require_trusted_device=False)
+@limiter.limit("10 per minute")
+def unlock_passphrase_params():
+    """Return current account's KDF salt so /lock can derive auth_proof in the browser."""
+    vault = db.session.get(AccountVault, g.current_account.id)
+    if vault is None:
+        return jsonify({"has_vault": False}), 200
+    return jsonify({"has_vault": True, "kdf_salt": _b64u_encode(vault.kdf_salt)}), 200
+
+
+@auth_bp.post("/v1/auth/unlock/passphrase")
+@require_auth(require_trusted_device=False)
+@limiter.limit("5 per 5 minutes")
+def unlock_passphrase():
+    """Verify master passphrase on the lock screen (does NOT grant WebAuthn step-up)."""
+    data = request.get_json(silent=True) or {}
+    vault = db.session.get(AccountVault, g.current_account.id)
+    if vault is None:
+        return jsonify({"error": "Passphrase unlock is not set up."}), 400
+
+    try:
+        auth_proof = _b64u_decode(data.get("auth_proof") or "")
+    except Exception:
+        auth_proof = b""
+    if len(auth_proof) != 32:
+        _scrypt_digest(b"\x00" * 32, b"\x00" * 16)
+        return jsonify({"error": "Passphrase did not match."}), 401
+
+    computed_hash = _scrypt_digest(auth_proof, vault.auth_salt)
+    if not secrets.compare_digest(computed_hash, vault.auth_hash):
+        log_audit_event(
+            "unlock_passphrase_failed",
+            "failure",
+            actor_account_id=g.current_account.id,
+            commit=True,
+        )
+        return jsonify({"error": "Passphrase did not match."}), 401
+
+    log_audit_event(
+        "unlock_passphrase_success",
+        "success",
+        actor_account_id=g.current_account.id,
+        commit=True,
+    )
+    return jsonify({"ok": True, "redirect": "/chat"}), 200
