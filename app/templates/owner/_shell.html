@@ -47,3 +47,15 @@
     </div>
   </aside>
   <div class="main">
+    <div class="mobile-sessionbar only-mobile" role="region" aria-label="Session controls">
+      <span class="mobile-sessionbar__timer js-timer-box">
+        <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+        <span>Ends <b class="tnum js-session-timer">--:--</b></span>
+      </span>
+      <div class="mobile-sessionbar__actions">
+        <button class="btn btn--outline fs-12 js-lock-btn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><span>Lock now</span>
+        </button>
+        <button class="btn btn--quiet fs-12 js-logout-btn" type="button">Sign out</button>
+      </div>
+    </div>

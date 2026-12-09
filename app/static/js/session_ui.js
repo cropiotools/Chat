@@ -90,19 +90,26 @@ async function initSessionUI() {
     refreshSessionTimer();
   });
 
+  const handleLock = () => triggerLock();
   const lockBtn = document.getElementById("lock-now-btn");
-  if (lockBtn) lockBtn.addEventListener("click", triggerLock);
+  if (lockBtn) lockBtn.addEventListener("click", handleLock);
   const mobileLock = document.getElementById("mobile-lock-btn");
-  if (mobileLock) mobileLock.addEventListener("click", triggerLock);
+  if (mobileLock) mobileLock.addEventListener("click", handleLock);
+  for (const el of document.querySelectorAll(".js-lock-btn")) {
+    el.addEventListener("click", handleLock);
+  }
 
+  const handleLogout = async () => {
+    const shell = document.querySelector(".shell");
+    const csrf = shell?.dataset.csrf || document.getElementById("sidebar-logout-btn")?.dataset.csrf || "";
+    await fetch("/v1/auth/logout", { method: "POST", headers: { "X-CSRF-Token": csrf } });
+    if (channel) channel.postMessage({ type: "logout" });
+    window.location.assign("/signin");
+  };
   const logoutBtn = document.getElementById("sidebar-logout-btn");
-  if (logoutBtn) {
-    logoutBtn.addEventListener("click", async () => {
-      const csrf = logoutBtn.dataset.csrf || "";
-      await fetch("/v1/auth/logout", { method: "POST", headers: { "X-CSRF-Token": csrf } });
-      if (channel) channel.postMessage({ type: "logout" });
-      window.location.assign("/signin");
-    });
+  if (logoutBtn) logoutBtn.addEventListener("click", handleLogout);
+  for (const el of document.querySelectorAll(".js-logout-btn")) {
+    el.addEventListener("click", handleLogout);
   }
 
   // Client idle lock timer.
@@ -139,14 +146,21 @@ async function initSessionUI() {
   }
 
   function updateCountdownDisplay() {
-    const el = document.getElementById("session-timer-text");
-    const box = document.getElementById("session-timer");
-    if (!el || !idleDeadlineMs) return;
+    if (!idleDeadlineMs) return;
     const rem = Math.max(0, Math.floor((idleDeadlineMs - Date.now()) / 1000));
     const mins = String(Math.floor(rem / 60)).padStart(2, "0");
     const secs = String(rem % 60).padStart(2, "0");
-    el.textContent = `${mins}:${secs}`;
+    const text = `${mins}:${secs}`;
+    const el = document.getElementById("session-timer-text");
+    if (el) el.textContent = text;
+    for (const node of document.querySelectorAll(".js-session-timer")) {
+      node.textContent = text;
+    }
+    const box = document.getElementById("session-timer");
     if (box) box.classList.toggle("timer--warn", rem <= 120);
+    for (const b of document.querySelectorAll(".js-timer-box")) {
+      b.classList.toggle("timer--warn", rem <= 120);
+    }
     if (rem === 0) window.location.assign("/signin?state=expired");
   }
 
