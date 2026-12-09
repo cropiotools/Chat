@@ -21,6 +21,24 @@
     </form>
   </section>
 
+  <section class="card card--stack" aria-labelledby="s10-passkey">
+    <h2 id="s10-passkey" class="fs-17">Use another device (no Google sync needed)</h2>
+    <p class="fs-13 muted">Open a 5-minute setup link on your phone or office PC to create a passkey there, or save a local passkey on this device after QR sign-in.</p>
+    <div class="row">
+      <button id="passkey-link-btn" class="btn btn--outline" type="button">Create 5-min setup link</button>
+      <button id="add-local-passkey-btn" class="btn btn--outline" type="button">Save passkey on this device</button>
+    </div>
+    <div id="passkey-link-box" class="stack stack--tight is-hidden">
+      <div class="tokenbox">
+        <code id="passkey-link-url"></code>
+      </div>
+      <div class="row">
+        <button id="copy-passkey-link-btn" class="btn btn--quiet fs-13" type="button">Copy link</button>
+        <span class="fs-12 muted">Single-use &middot; expires in 5 minutes &middot; still requires 6-digit approval above.</span>
+      </div>
+    </div>
+  </section>
+
   <section class="card card--flush" aria-labelledby="s10-list">
     <div class="card__head"><h2 id="s10-list">Devices</h2></div>
     <ul class="list">

@@ -117,6 +117,83 @@ document.addEventListener("click", async (e) => {
   }
 });
 
+// S10: Create 5-min setup link for another device & save local passkey on this device
+const passkeyLinkBtn = document.getElementById("passkey-link-btn");
+const passkeyLinkBox = document.getElementById("passkey-link-box");
+const passkeyLinkUrl = document.getElementById("passkey-link-url");
+const copyPasskeyLinkBtn = document.getElementById("copy-passkey-link-btn");
+const addLocalPasskeyBtn = document.getElementById("add-local-passkey-btn");
+
+passkeyLinkBtn?.addEventListener("click", async () => {
+  const slot = document.getElementById("devices-feedback");
+  showMsg(slot, "");
+  try {
+    const res = await postWithStepUp("/v1/devices/passkey-link");
+    if (!res.ok) return showMsg(slot, res.body.error || "Could not create setup link.");
+    if (passkeyLinkUrl) passkeyLinkUrl.textContent = res.body.enroll_url || "";
+    passkeyLinkBox?.classList.remove("is-hidden");
+  } catch (err) {
+    showMsg(slot, err?.message || "Passkey verification cancelled.");
+  }
+});
+
+copyPasskeyLinkBtn?.addEventListener("click", async () => {
+  const slot = document.getElementById("devices-feedback");
+  const urlText = passkeyLinkUrl?.textContent || "";
+  if (!urlText) return;
+  try {
+    await navigator.clipboard.writeText(urlText);
+    showMsg(slot, "Setup link copied (valid for 5 minutes).", false);
+  } catch (_err) {
+    showMsg(slot, "Select and copy the link above.", false);
+  }
+});
+
+addLocalPasskeyBtn?.addEventListener("click", async () => {
+  const slot = document.getElementById("devices-feedback");
+  showMsg(slot, "");
+  if (!window.PublicKeyCredential) {
+    return showMsg(slot, "Passkeys are not supported in this browser.");
+  }
+  try {
+    const optResp = await fetch("/v1/auth/passkeys/options", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    if (!optResp.ok) return showMsg(slot, "Could not start passkey setup.");
+    const optBody = await optResp.json();
+    const pk = optBody.options;
+    pk.challenge = b64uToBuf(pk.challenge);
+    pk.user.id = b64uToBuf(pk.user.id);
+    if (pk.excludeCredentials) {
+      pk.excludeCredentials = pk.excludeCredentials.map((c) => ({ ...c, id: b64uToBuf(c.id) }));
+    }
+    const cred = await navigator.credentials.create({ publicKey: pk });
+    const regResp = await fetch("/v1/auth/passkeys", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        challenge_id: optBody.challenge_id,
+        credential: {
+          id: cred.id,
+          rawId: bufToB64u(cred.rawId),
+          type: cred.type,
+          response: {
+            clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+            attestationObject: bufToB64u(cred.response.attestationObject),
+          },
+        },
+      }),
+    });
+    const regBody = await regResp.json().catch(() => ({}));
+    if (!regResp.ok) return showMsg(slot, regBody.error || "Could not save passkey.");
+    showMsg(slot, "Local passkey saved for this device.", false);
+  } catch (err) {
+    showMsg(slot, err?.message || "Passkey setup cancelled.");
+  }
+});
+
 // S11: New device pairing code + polling
 const codeDisplay = document.getElementById("pair-code-display");
 if (codeDisplay) {

@@ -6,7 +6,7 @@ import base64
 
 from nacl.signing import SigningKey
 
-from tests.test_login_gate import _step_up
+from tests.test_login_gate import VirtualPasskey, _b64u_dec, _step_up
 from tests.test_phase2_e2ee import _setup_two_users_with_ed25519
 
 
@@ -116,3 +116,102 @@ def test_list_and_revoke_session_endpoint(app):
     )
     assert r.status_code == 200
     assert pc.get("/chat", base_url="https://localhost:5000").status_code == 404
+
+
+def test_device_passkey_link_without_cloud_sync(app):
+    ctx = _setup_two_users_with_ed25519(app)
+    pc = ctx["partner"]["client"]
+    p_csrf = ctx["partner"]["csrf"]
+
+    # Step-up required to mint a 5-min setup link.
+    no_su = pc.post(
+        "/v1/devices/passkey-link",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert no_su.status_code == 403
+    assert no_su.get_json()["step_up_required"] is True
+
+    _step_up(pc, p_csrf, ctx["partner"]["pk"])
+    link_r = pc.post(
+        "/v1/devices/passkey-link",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert link_r.status_code == 201
+    setup_token = link_r.get_json()["token"]
+    assert setup_token in link_r.get_json()["enroll_url"]
+
+    # Phone / Office PC registers its own local passkey using the 5-min token.
+    office_client = app.test_client()
+    office_pk = VirtualPasskey()
+    office_dev_sk = SigningKey.generate()
+    office_id_sk = SigningKey.generate()
+
+    opt_r = office_client.post(
+        "/v1/auth/passkeys/options",
+        json={"enrollment_token": setup_token},
+        base_url="https://localhost:5000",
+    )
+    assert opt_r.status_code == 200
+    opt_body = opt_r.get_json()
+
+    # Single-use token cannot be reused.
+    assert (
+        office_client.post(
+            "/v1/auth/passkeys/options",
+            json={"enrollment_token": setup_token},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 404
+    )
+
+    reg_cred = office_pk.create_registration_credential(opt_body["options"]["challenge"])
+    reg_r = office_client.post(
+        "/v1/auth/passkeys",
+        json={"challenge_id": opt_body["challenge_id"], "credential": reg_cred},
+        base_url="https://localhost:5000",
+    )
+    assert reg_r.status_code == 201
+    assert reg_r.get_json()["display_name"] == "Meera"
+
+    # Office PC logs in with its new local passkey -> pending device -> /devices/add.
+    lo = office_client.post(
+        "/v1/auth/login/options",
+        json={"display_name": "Meera"},
+        base_url="https://localhost:5000",
+    ).get_json()
+    chal_raw = _b64u_dec(lo["options"]["challenge"])
+    login_r = office_client.post(
+        "/v1/auth/login",
+        json={
+            "challenge_id": lo["challenge_id"],
+            "credential": office_pk.create_assertion_credential(lo["options"]["challenge"]),
+            "public_identity_key": _b64u(bytes(office_id_sk.verify_key)),
+            "public_device_key": _b64u(bytes(office_dev_sk.verify_key)),
+            "device_signature": _b64u(office_dev_sk.sign(chal_raw).signature),
+        },
+        base_url="https://localhost:5000",
+    )
+    assert login_r.status_code == 200
+    assert login_r.get_json()["redirect"] == "/devices/add"
+    office_csrf = login_r.get_json()["csrf_token"]
+
+    # Pairing code still required before reaching /chat.
+    assert office_client.get("/chat", base_url="https://localhost:5000").status_code == 404
+    pair_r = office_client.post(
+        "/v1/devices/pairing",
+        headers={"X-CSRF-Token": office_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert pair_r.status_code == 201
+    code = pair_r.get_json()["code"]
+
+    good = pc.post(
+        "/v1/devices/pairing/approve",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"code": code},
+        base_url="https://localhost:5000",
+    )
+    assert good.status_code == 200
+    assert office_client.get("/chat", base_url="https://localhost:5000").status_code == 200

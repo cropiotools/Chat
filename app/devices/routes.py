@@ -7,7 +7,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, g, jsonify, render_template, request
+from flask import Blueprint, current_app, g, jsonify, render_template, request
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
 from sqlalchemy import select
@@ -125,6 +125,35 @@ def create_pairing_code():
             "pairing_token": challenge_id,
             "code": code,
             "expires_in_seconds": 120,
+        }
+    ), 201
+
+
+@devices_bp.post("/v1/devices/passkey-link")
+@require_auth(require_trusted_device=True, require_step_up=True)
+@limiter.limit("5 per 5 minutes")
+def create_device_passkey_link():
+    """Mint a single-use 5-minute enrollment link for adding a passkey on another device."""
+    tok, _ = issue_challenge(
+        "device_enroll",
+        {"account_id": str(g.current_account.id)},
+        ttl_seconds=300,
+    )
+    log_audit_event(
+        "device_passkey_link_created",
+        "success",
+        actor_account_id=g.current_account.id,
+        meta={"device_id": str(g.current_device.id)},
+        commit=True,
+    )
+    origin = str(current_app.config.get("WEBAUTHN_ORIGIN") or "").rstrip("/")
+    enroll_path = f"/enroll?token={tok}"
+    return jsonify(
+        {
+            "ok": True,
+            "token": tok,
+            "enroll_url": f"{origin}{enroll_path}" if origin else enroll_path,
+            "expires_in_seconds": 300,
         }
     ), 201
 

@@ -185,16 +185,25 @@ def passkey_registration_options():
 
     inv = None
     acc = None
+    device_enroll = False
     if raw_token:
-        inv, acc = _validate_enrollment_token(raw_token)
-        if acc is None:
-            return uniform_404()
-        # Bootstrap/enrollment token only works if the account has no passkeys yet.
-        existing_cred = db.session.scalar(
-            select(Credential).where(Credential.account_id == acc.id)
-        )
-        if existing_cred is not None:
-            return uniform_404()
+        dev_chg = consume_challenge("device_enroll", raw_token)
+        if dev_chg is not None:
+            _raw, dev_payload = dev_chg
+            acc = db.session.get(Account, uuid.UUID(dev_payload["account_id"]))
+            if acc is None or acc.status != "approved":
+                return uniform_404()
+            device_enroll = True
+        else:
+            inv, acc = _validate_enrollment_token(raw_token)
+            if acc is None:
+                return uniform_404()
+            # Bootstrap/enrollment token only works if the account has no passkeys yet.
+            existing_cred = db.session.scalar(
+                select(Credential).where(Credential.account_id == acc.id)
+            )
+            if existing_cred is not None:
+                return uniform_404()
     else:
         _sess, acc, _dev = _current_valid_session()
         if acc is None:
@@ -220,6 +229,7 @@ def passkey_registration_options():
         {
             "account_id": str(acc.id),
             "invitation_id": str(inv.id) if inv else None,
+            "device_enroll": device_enroll,
             "challenge_b64": _b64u_encode(opts.challenge),
         },
     )
@@ -252,6 +262,8 @@ def register_passkey():
         inv = db.session.get(Invitation, uuid.UUID(inv_id))
         if inv is None or inv.consumed_at is not None or inv.revoked_at is not None:
             return uniform_404()
+    elif payload.get("device_enroll"):
+        pass
     elif sess is None or sess_acc is None or sess_acc.id != acc.id:
         return uniform_404()
 
