@@ -109,8 +109,9 @@ def load_active_session(raw_sid: str | None) -> tuple[Session | None, bool]:
     sid_hash = hash_secret(raw_sid)
     now = utcnow()
     sess = db.session.get(Session, sid_hash)
+    from_grace = False
 
-    if sess is None:
+    if sess is None or (sess.revoked_at is not None and sess.revoke_reason == "rotated"):
         grace = int(current_app.config.get("SESSION_ROTATE_GRACE_SECONDS", 30))
         candidate = db.session.scalar(
             select(Session).where(
@@ -123,6 +124,7 @@ def load_active_session(raw_sid: str | None) -> tuple[Session | None, bool]:
         if now - _as_utc(candidate.created_at) > timedelta(seconds=grace):
             return None, False
         sess = candidate
+        from_grace = True
 
     if sess.revoked_at is not None:
         return None, False
@@ -134,7 +136,9 @@ def load_active_session(raw_sid: str | None) -> tuple[Session | None, bool]:
 
     rotate_mins = int(current_app.config.get("SESSION_ROTATE_MINUTES", 15))
     idle_mins = int(current_app.config.get("SESSION_IDLE_MINUTES", 30))
-    needs_rotation = (now - _as_utc(sess.created_at)) >= timedelta(minutes=rotate_mins)
+    needs_rotation = (not from_grace) and (
+        (now - _as_utc(sess.created_at)) >= timedelta(minutes=rotate_mins)
+    )
 
     sess.last_seen_at = now
     sess.idle_expires_at = min(

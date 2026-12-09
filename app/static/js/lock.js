@@ -22,12 +22,14 @@ function bufToB64u(buf) {
 async function getSessionCsrf() {
   const sResp = await fetch("/v1/auth/session");
   if (sResp.status === 404) {
-    window.location.assign("/signin");
+    window.location.assign("/signin?state=expired");
     return null;
   }
   const sData = await sResp.json();
   return sData.csrf_token;
 }
+
+getSessionCsrf().catch(() => null);
 
 if (btn) {
   btn.addEventListener("click", async () => {

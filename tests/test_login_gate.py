@@ -428,9 +428,11 @@ def test_session_idle_and_absolute_expiry_and_rotation_l06(app):
     )
     assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
 
-    # Rotation after 15 minutes of session age.
+    # Rotation after 15 minutes of session age + grace window keeps /chat and /lock alive on refresh.
     sess = db.session.query(Session).filter(Session.revoked_at.is_(None)).one()
     old_hash = sess.id_hash
+    old_cookie = client.get_cookie("__Host-sid")
+    old_raw_sid = old_cookie.value if old_cookie else None
     sess.created_at = datetime.now(timezone.utc) - timedelta(minutes=16)
     db.session.commit()
 
@@ -439,6 +441,14 @@ def test_session_idle_and_absolute_expiry_and_rotation_l06(app):
     assert "__Host-sid=" in rot_r.headers.get("Set-Cookie", "")
     new_sess = db.session.query(Session).filter(Session.revoked_at.is_(None)).one()
     assert new_sess.id_hash != old_hash
+    new_cookie = client.get_cookie("__Host-sid")
+    new_raw_sid = new_cookie.value if new_cookie else None
+
+    if old_raw_sid and new_raw_sid:
+        client.set_cookie("__Host-sid", old_raw_sid, domain="localhost")
+        assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
+        assert client.get("/lock", base_url="https://localhost:5000").status_code == 200
+        client.set_cookie("__Host-sid", new_raw_sid, domain="localhost")
 
     # Idle expiry (30 min) ends session.
     new_sess.idle_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)

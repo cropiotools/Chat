@@ -123,7 +123,7 @@ async function initSessionUI() {
     try {
       const r = await fetch("/v1/auth/session");
       if (r.status === 404) {
-        window.location.assign("/states/expired");
+        window.location.assign("/signin?state=expired");
         return;
       }
       if (!r.ok) return;
@@ -131,6 +131,8 @@ async function initSessionUI() {
       idleDeadlineMs = new Date(body.idle_expires_at).getTime();
       const shell = document.querySelector(".shell");
       if (shell && body.csrf_token) shell.dataset.csrf = body.csrf_token;
+      const rotCsrf = r.headers.get("X-Rotated-CSRF");
+      if (shell && rotCsrf) shell.dataset.csrf = rotCsrf;
     } catch (_e) {
       // Offline handled by chat UI banner.
     }
@@ -145,8 +147,12 @@ async function initSessionUI() {
     const secs = String(rem % 60).padStart(2, "0");
     el.textContent = `${mins}:${secs}`;
     if (box) box.classList.toggle("timer--warn", rem <= 120);
-    if (rem === 0) window.location.assign("/states/expired");
+    if (rem === 0) window.location.assign("/signin?state=expired");
   }
+
+  window.addEventListener("pageshow", (ev) => {
+    if (ev.persisted) refreshSessionTimer();
+  });
 
   await refreshSessionTimer();
   updateCountdownDisplay();

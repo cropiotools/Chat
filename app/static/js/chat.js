@@ -299,6 +299,11 @@ function getCsrf() {
   return shell ? shell.dataset.csrf || "" : "";
 }
 
+function syncRotatedCsrf(resp) {
+  const next = resp?.headers?.get?.("X-Rotated-CSRF");
+  if (shell && next) shell.dataset.csrf = next;
+}
+
 function showBanner(text, kind = "warn") {
   if (!bannerSlot) return;
   bannerSlot.textContent = "";
@@ -659,8 +664,9 @@ async function fetchNewMessages() {
   try {
     const prevCursor = lastCursor;
     const r = await fetch(`/v1/messages?cursor=${lastCursor}`);
+    syncRotatedCsrf(r);
     if (r.status === 404) {
-      window.location.assign("/states/expired");
+      window.location.assign("/signin?state=expired");
       return;
     }
     if (!r.ok) return;
@@ -774,6 +780,11 @@ async function initChat() {
   document.querySelector(".chat-frame")?.classList.toggle("veil--off", !chatPrefs.discreetHide);
 
   const curResp = await fetch("/v1/conversations/current");
+  syncRotatedCsrf(curResp);
+  if (curResp.status === 404) {
+    window.location.assign("/signin?state=expired");
+    return;
+  }
   if (!curResp.ok) return;
   convState = await curResp.json();
 
