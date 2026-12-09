@@ -175,6 +175,23 @@ if (standaloneForm) {
   const outSlot = document.getElementById("standalone-restore-status");
   const previewList = document.getElementById("standalone-restore-preview");
 
+  // Allow pasting all 24 space-separated recovery words into box #1.
+  const sortedInputs = Array.from(wordInputs).sort(
+    (a, b) => Number(a.dataset.wordIndex) - Number(b.dataset.wordIndex)
+  );
+  sortedInputs.forEach((inp) => {
+    inp.addEventListener("paste", (ev) => {
+      const text = ev.clipboardData?.getData("text") || "";
+      const parts = text.trim().split(/\s+/);
+      if (parts.length > 1) {
+        ev.preventDefault();
+        parts.slice(0, sortedInputs.length).forEach((word, idx) => {
+          sortedInputs[idx].value = word.toLowerCase();
+        });
+      }
+    });
+  });
+
   standaloneForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (outSlot) outSlot.textContent = "";
