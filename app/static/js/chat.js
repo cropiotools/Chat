@@ -204,6 +204,7 @@ async function decryptAttachmentBlob(att, mime = "application/octet-stream") {
 }
 
 const pdfMetaCache = new Map();
+const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
 
 function parsePdfSummary(bytes) {
   try {
@@ -222,11 +223,74 @@ function parsePdfSummary(bytes) {
   }
 }
 
+async function inflateBytes(compressed) {
+  if (typeof DecompressionStream !== "function") return null;
+  for (const fmt of ["deflate", "deflate-raw"]) {
+    try {
+      const ds = new DecompressionStream(fmt);
+      const writer = ds.writable.getWriter();
+      writer.write(compressed).catch(() => null);
+      writer.close().catch(() => null);
+      const ab = await new Response(ds.readable).arrayBuffer();
+      return new Uint8Array(ab);
+    } catch (_e) {
+      // Try next format.
+    }
+  }
+  return null;
+}
+
+function extractPdfOperatorsText(rawAscii) {
+  const chunks = [];
+  const tjMatches = rawAscii.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g);
+  for (const m of tjMatches) {
+    const cleaned = m[1].replace(/\\([nrt()\\])/g, "$1").trim();
+    if (cleaned) chunks.push(cleaned);
+    if (chunks.length >= 250) break;
+  }
+  return chunks.join(" ").replace(/\s+/g, " ").trim();
+}
+
+async function extractPdfTextSnippet(bytes) {
+  try {
+    const latin = new TextDecoder("latin1").decode(bytes.slice(0, 1024 * 1024));
+    const collected = [];
+    let start = 0;
+    for (let s = 0; s < 6; s += 1) {
+      const sIdx = latin.indexOf("stream", start);
+      if (sIdx < 0) break;
+      let bodyStart = sIdx + 6;
+      if (latin[bodyStart] === "\r") bodyStart += 1;
+      if (latin[bodyStart] === "\n") bodyStart += 1;
+      const eIdx = latin.indexOf("endstream", bodyStart);
+      if (eIdx < 0) break;
+      const streamBytes = bytes.slice(bodyStart, Math.min(eIdx, bodyStart + 262144));
+      const inflated = await inflateBytes(streamBytes);
+      const decoded = inflated
+        ? new TextDecoder("latin1").decode(inflated)
+        : latin.slice(bodyStart, Math.min(eIdx, bodyStart + 65536));
+      const text = extractPdfOperatorsText(decoded);
+      if (text) collected.push(text);
+      start = eIdx + 9;
+      if (collected.join(" ").length >= 1500) break;
+    }
+    if (collected.length === 0) {
+      const direct = extractPdfOperatorsText(latin);
+      if (direct) collected.push(direct);
+    }
+    return collected.join("\n\n").slice(0, 1800);
+  } catch (_e) {
+    return "";
+  }
+}
+
 async function getPreviewObjectUrl(att, safeMime, includePdfMeta = false) {
   if (previewUrlCache.has(att.id)) return previewUrlCache.get(att.id);
   const plainBytes = await decryptAttachmentBytes(att);
   if (includePdfMeta) {
-    pdfMetaCache.set(att.id, parsePdfSummary(plainBytes));
+    const summary = parsePdfSummary(plainBytes);
+    const snippet = isMobileDevice ? await extractPdfTextSnippet(plainBytes) : "";
+    pdfMetaCache.set(att.id, { summary, snippet });
   }
   const blob = new Blob([plainBytes], { type: safeMime });
   const url = URL.createObjectURL(blob);
@@ -653,9 +717,15 @@ function renderMessage(item) {
         pdfMetaBar.className = "att-pdf-meta";
         pdfMetaBar.textContent = "PDF document";
         previewWrap.appendChild(pdfMetaBar);
-        mediaNode = document.createElement("iframe");
-        mediaNode.className = "att-pdf";
-        mediaNode.title = att.name || "Document preview";
+        if (isMobileDevice) {
+          // Android browsers do not render blob PDFs inside iframes (shows a sad-page icon).
+          mediaNode = document.createElement("pre");
+          mediaNode.className = "att-doc-text";
+        } else {
+          mediaNode = document.createElement("iframe");
+          mediaNode.className = "att-pdf";
+          mediaNode.title = att.name || "Document preview";
+        }
       } else {
         mediaNode = document.createElement("pre");
         mediaNode.className = "att-doc-text";
@@ -685,7 +755,15 @@ function renderMessage(item) {
         expandBtn.addEventListener("click", (e) => {
           if (selectMode) return;
           e.stopPropagation();
-          if (loadedValue !== null) openLightbox(att, loadedValue, previewSpec.kind);
+          if (previewSpec.kind === "pdf" && isMobileDevice) {
+            const pdfInfo = pdfMetaCache.get(att.id);
+            const fallbackTxt = `${pdfInfo?.summary || "PDF document"}\n\n${
+              pdfInfo?.snippet || "Tap Download or Open PDF to view formatted pages."
+            }`;
+            openLightbox(att, fallbackTxt, "text");
+          } else if (loadedValue !== null) {
+            openLightbox(att, loadedValue, previewSpec.kind);
+          }
         });
       }
 
@@ -713,9 +791,17 @@ function renderMessage(item) {
               previewSpec.mime,
               previewSpec.kind === "pdf"
             );
-            mediaNode.src = loadedValue;
-            if (pdfMetaBar) {
-              pdfMetaBar.textContent = pdfMetaCache.get(att.id) || "PDF document";
+            if (previewSpec.kind === "pdf") {
+              const pdfInfo = pdfMetaCache.get(att.id);
+              if (pdfMetaBar) pdfMetaBar.textContent = pdfInfo?.summary || "PDF document";
+              if (isMobileDevice) {
+                mediaNode.textContent =
+                  pdfInfo?.snippet || "Tap Open PDF or Download to view full formatted pages.";
+              } else {
+                mediaNode.src = loadedValue;
+              }
+            } else {
+              mediaNode.src = loadedValue;
             }
             if (openPdfLink) {
               openPdfLink.href = loadedValue;
