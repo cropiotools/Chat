@@ -259,10 +259,15 @@ if (enrollForm) {
         showMessage(errSlot, regBody.error || "Could not save passkey.");
         return;
       }
-      const loginBody = await performPasskeyLogin(regBody.display_name || name, {
-        forceNewDevice: true,
-      });
-      window.location.assign(loginBody.redirect || "/setup");
+      try {
+        const loginBody = await performPasskeyLogin(regBody.display_name || name, {
+          forceNewDevice: true,
+        });
+        window.location.assign(loginBody.redirect || "/setup");
+      } catch (_loginErr) {
+        // Mobile browsers often drop focus/user activation right after credentials.create().
+        window.location.assign("/signin?state=enrolled");
+      }
     } catch (err) {
       showMessage(errSlot, err && err.message ? err.message : "Passkey enrollment failed.");
     } finally {

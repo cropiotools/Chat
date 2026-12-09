@@ -45,6 +45,11 @@
         <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
         <span><b>Signed out automatically.</b> Your session ended after 30 minutes of inactivity. Nothing was lost.</span>
       </p>
+      {% elif initial_state == "enrolled" %}
+      <p class="note" role="status">
+        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+        <span><b>Passkey saved.</b> Enter your name and tap Sign in with passkey to continue.</span>
+      </p>
       {% endif %}
 
       <form id="signin-form" class="stack" novalidate>
