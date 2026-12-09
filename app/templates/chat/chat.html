@@ -76,7 +76,10 @@
           <button id="lightbox-close" class="btn btn--quiet fs-12" type="button" aria-label="Close preview">Close</button>
         </div>
       </div>
-      <img id="lightbox-img" class="lightbox__img" alt="">
+      <img id="lightbox-img" class="lightbox__img is-hidden" alt="">
+      <video id="lightbox-video" class="lightbox__media is-hidden" controls playsinline></video>
+      <iframe id="lightbox-pdf" class="lightbox__pdf is-hidden" title="Document preview"></iframe>
+      <pre id="lightbox-text" class="lightbox__text is-hidden"></pre>
     </div>
   </div>
 
@@ -90,13 +93,16 @@
         <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
       </button>
     </div>
-    <div id="attach-chip" class="attach is-hidden">
-      <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
-      <span id="attach-name" class="attach__name"></span>
-      <span id="attach-size" class="attach__size"></span>
-      <button id="attach-remove" class="icon-btn attach__remove" type="button" aria-label="Remove attachment">
-        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
-      </button>
+    <div id="attach-chip" class="attach attach--prog is-hidden" role="status" aria-live="polite">
+      <div class="attach__top">
+        <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
+        <span id="attach-name" class="attach__name"></span>
+        <span id="attach-size" class="attach__size"></span>
+        <button id="attach-remove" class="icon-btn attach__remove" type="button" aria-label="Cancel upload">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="attach__bar"><span id="attach-prog-fill" class="attach__bar-fill"></span></div>
     </div>
     <div class="composer__row">
       <input id="attach-input" class="visually-hidden" type="file" aria-label="Choose a file to encrypt and send">

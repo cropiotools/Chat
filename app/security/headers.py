@@ -9,6 +9,8 @@ STRICT_CSP = (
     "script-src 'self' 'wasm-unsafe-eval'; "
     "style-src 'self'; "
     "img-src 'self' data: blob:; "
+    "media-src 'self' blob:; "
+    "frame-src 'self' blob:; "
     "connect-src 'self' wss:; "
     "worker-src 'self'; "
     "font-src 'none'; "

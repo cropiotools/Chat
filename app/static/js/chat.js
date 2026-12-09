@@ -48,9 +48,17 @@ const selectDeleteAllBtn = document.getElementById("select-delete-all");
 const selectCancelBtn = document.getElementById("select-cancel");
 const lightboxEl = document.getElementById("img-lightbox");
 const lightboxImg = document.getElementById("lightbox-img");
+const lightboxVideo = document.getElementById("lightbox-video");
+const lightboxPdf = document.getElementById("lightbox-pdf");
+const lightboxText = document.getElementById("lightbox-text");
 const lightboxName = document.getElementById("lightbox-name");
 const lightboxDlBtn = document.getElementById("lightbox-download");
 const lightboxCloseBtn = document.getElementById("lightbox-close");
+const attachChip = document.getElementById("attach-chip");
+const attachNameEl = document.getElementById("attach-name");
+const attachSizeEl = document.getElementById("attach-size");
+const attachRemoveBtn = document.getElementById("attach-remove");
+const attachProgFill = document.getElementById("attach-prog-fill");
 
 let convState = null;
 let lastCursor = 0;
@@ -76,7 +84,10 @@ let deletedKeys = new Set();
 let missingAttachmentIds = new Set();
 
 const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const SAFE_VIDEO_MIMES = new Set(["video/mp4", "video/webm", "video/ogg", "video/quicktime"]);
+const SAFE_TEXT_MIMES = new Set(["text/plain", "text/markdown", "text/csv", "application/json"]);
 const AUTO_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
+const textPreviewCache = new Map();
 
 async function markAttachmentMissing(attId) {
   if (!attId) return;
@@ -86,19 +97,85 @@ async function markAttachmentMissing(attId) {
   await idbSet("prefs", "missing_att_ids", trimmed);
 }
 
-function getSafeImageMime(att) {
+function getPreviewSpec(att) {
   if (!att) return null;
   const rawMime = String(att.mime || "").toLowerCase().split(";")[0].trim();
-  if (SAFE_IMAGE_MIMES.has(rawMime)) return rawMime;
   const name = String(att.name || "").toLowerCase();
-  if (name.endsWith(".png")) return "image/png";
-  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
-  if (name.endsWith(".webp")) return "image/webp";
-  if (name.endsWith(".gif")) return "image/gif";
+
+  if (SAFE_IMAGE_MIMES.has(rawMime)) return { kind: "image", mime: rawMime };
+  if (name.endsWith(".png")) return { kind: "image", mime: "image/png" };
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return { kind: "image", mime: "image/jpeg" };
+  if (name.endsWith(".webp")) return { kind: "image", mime: "image/webp" };
+  if (name.endsWith(".gif")) return { kind: "image", mime: "image/gif" };
+
+  if (SAFE_VIDEO_MIMES.has(rawMime)) return { kind: "video", mime: rawMime };
+  if (name.endsWith(".mp4") || name.endsWith(".m4v")) return { kind: "video", mime: "video/mp4" };
+  if (name.endsWith(".webm")) return { kind: "video", mime: "video/webm" };
+  if (name.endsWith(".mov")) return { kind: "video", mime: "video/quicktime" };
+  if (name.endsWith(".ogv")) return { kind: "video", mime: "video/ogg" };
+
+  if (rawMime === "application/pdf" || name.endsWith(".pdf")) {
+    return { kind: "pdf", mime: "application/pdf" };
+  }
+  if (
+    rawMime === "application/zip" ||
+    rawMime === "application/x-zip-compressed" ||
+    name.endsWith(".zip")
+  ) {
+    return { kind: "zip", mime: "application/zip" };
+  }
+  if (
+    SAFE_TEXT_MIMES.has(rawMime) ||
+    name.endsWith(".txt") ||
+    name.endsWith(".md") ||
+    name.endsWith(".csv") ||
+    name.endsWith(".json") ||
+    name.endsWith(".log")
+  ) {
+    return { kind: "text", mime: rawMime || "text/plain" };
+  }
   return null;
 }
 
-async function decryptAttachmentBlob(att, mime = "application/octet-stream") {
+function getSafeImageMime(att) {
+  const spec = getPreviewSpec(att);
+  return spec && spec.kind === "image" ? spec.mime : null;
+}
+
+function parseZipEntries(bytes) {
+  // Locate ZIP End of Central Directory (0x06054b50) and list filenames + uncompressed sizes.
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const minOffset = Math.max(0, bytes.length - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= minOffset; i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) return null;
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let ptr = view.getUint32(eocdOffset + 16, true);
+  const dec = new TextDecoder("utf-8", { fatal: false });
+  const lines = [];
+  const cap = Math.min(totalEntries, 60);
+  for (let idx = 0; idx < cap && ptr + 46 <= bytes.length; idx += 1) {
+    if (view.getUint32(ptr, true) !== 0x02014b50) break;
+    const uncompSize = view.getUint32(ptr + 24, true);
+    const nameLen = view.getUint16(ptr + 28, true);
+    const extraLen = view.getUint16(ptr + 30, true);
+    const commentLen = view.getUint16(ptr + 32, true);
+    const nameBytes = bytes.slice(ptr + 46, ptr + 46 + nameLen);
+    const entryName = dec.decode(nameBytes);
+    const sizeText = uncompSize >= 1024 ? `${Math.round(uncompSize / 1024)} KB` : `${uncompSize} B`;
+    lines.push(`• ${entryName} (${sizeText})`);
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+  if (totalEntries > cap) lines.push(`... and ${totalEntries - cap} more`);
+  return `ZIP archive (${totalEntries} files):\n${lines.join("\n")}`;
+}
+
+async function decryptAttachmentBytes(att) {
   if (missingAttachmentIds.has(att.id)) {
     const err = new Error("Attachment unavailable.");
     err.code = "NOT_FOUND";
@@ -113,12 +190,16 @@ async function decryptAttachmentBlob(att, mime = "application/octet-stream") {
   }
   if (!resp.ok) throw new Error("Download failed.");
   const cipherBytes = new Uint8Array(await resp.arrayBuffer());
-  const plainBytes = await decryptAttachmentFrames(
+  return decryptAttachmentFrames(
     att.key,
     att.id,
     Number(att.chunks || 1),
     cipherBytes
   );
+}
+
+async function decryptAttachmentBlob(att, mime = "application/octet-stream") {
+  const plainBytes = await decryptAttachmentBytes(att);
   return new Blob([plainBytes], { type: mime });
 }
 
@@ -130,19 +211,63 @@ async function getPreviewObjectUrl(att, safeMime) {
   return url;
 }
 
+async function getPreviewText(att, kind) {
+  if (textPreviewCache.has(att.id)) return textPreviewCache.get(att.id);
+  const plainBytes = await decryptAttachmentBytes(att);
+  let summary = "";
+  if (kind === "zip") {
+    summary = parseZipEntries(plainBytes) || "Could not read ZIP directory. Use Download.";
+  } else {
+    const slice = plainBytes.slice(0, 200000);
+    summary = new TextDecoder("utf-8", { fatal: false }).decode(slice);
+    if (plainBytes.length > 200000) summary += "\n\n[Preview truncated — Download full file]";
+  }
+  textPreviewCache.set(att.id, summary);
+  return summary;
+}
+
 function closeLightbox() {
   if (!lightboxEl) return;
   lightboxEl.classList.add("is-hidden");
-  if (lightboxImg) lightboxImg.removeAttribute("src");
+  if (lightboxImg) {
+    lightboxImg.classList.add("is-hidden");
+    lightboxImg.removeAttribute("src");
+  }
+  if (lightboxVideo) {
+    lightboxVideo.pause();
+    lightboxVideo.classList.add("is-hidden");
+    lightboxVideo.removeAttribute("src");
+  }
+  if (lightboxPdf) {
+    lightboxPdf.classList.add("is-hidden");
+    lightboxPdf.removeAttribute("src");
+  }
+  if (lightboxText) {
+    lightboxText.classList.add("is-hidden");
+    lightboxText.textContent = "";
+  }
   activeLightboxAtt = null;
 }
 
-function openLightbox(att, url) {
-  if (!lightboxEl || !lightboxImg) return;
+function openLightbox(att, urlOrText, kind = "image") {
+  if (!lightboxEl) return;
+  closeLightbox();
   activeLightboxAtt = att;
-  lightboxImg.src = url;
-  lightboxImg.alt = att.name || "Image preview";
-  if (lightboxName) lightboxName.textContent = att.name || "Image preview";
+  if (lightboxName) lightboxName.textContent = att.name || "Preview";
+  if (kind === "video" && lightboxVideo) {
+    lightboxVideo.src = urlOrText;
+    lightboxVideo.classList.remove("is-hidden");
+  } else if (kind === "pdf" && lightboxPdf) {
+    lightboxPdf.src = urlOrText;
+    lightboxPdf.classList.remove("is-hidden");
+  } else if ((kind === "text" || kind === "zip") && lightboxText) {
+    lightboxText.textContent = urlOrText;
+    lightboxText.classList.remove("is-hidden");
+  } else if (lightboxImg) {
+    lightboxImg.src = urlOrText;
+    lightboxImg.alt = att.name || "Image preview";
+    lightboxImg.classList.remove("is-hidden");
+  }
   lightboxEl.classList.remove("is-hidden");
 }
 
@@ -457,7 +582,7 @@ function renderMessage(item) {
 
     const actions = document.createElement("div");
     actions.className = "att-actions";
-    const safeMime = getSafeImageMime(att);
+    const previewSpec = getPreviewSpec(att);
     const dl = document.createElement("button");
     dl.type = "button";
     dl.className = "btn btn--outline fs-12";
@@ -466,36 +591,74 @@ function renderMessage(item) {
     dl.dataset.attachmentKey = att.key;
     dl.dataset.attachmentName = att.name || "file";
     dl.dataset.attachmentChunks = String(att.chunks || 1);
-    dl.dataset.attachmentMime = safeMime || att.mime || "";
+    dl.dataset.attachmentMime = (previewSpec && previewSpec.mime) || att.mime || "";
 
     let previewBtn = null;
+    let expandBtn = null;
     const markUnavailable = () => {
       fsize.textContent = `${Math.max(1, Math.round((att.size || 0) / 1024))} KB · Unavailable on server`;
       if (previewBtn) previewBtn.classList.add("is-hidden");
+      if (expandBtn) expandBtn.classList.add("is-hidden");
       dl.disabled = true;
       dl.textContent = "Unavailable";
     };
 
-    if (safeMime) {
+    if (previewSpec) {
       const previewWrap = document.createElement("div");
       previewWrap.className = "att-preview is-hidden";
-      const img = document.createElement("img");
-      img.className = "att-img";
-      img.alt = att.name || "Image preview";
-      previewWrap.appendChild(img);
+      let mediaNode = null;
+      let loadedValue = null;
+
+      if (previewSpec.kind === "image") {
+        mediaNode = document.createElement("img");
+        mediaNode.className = "att-img";
+        mediaNode.alt = att.name || "Image preview";
+        mediaNode.addEventListener("click", (e) => {
+          if (selectMode) return;
+          e.stopPropagation();
+          if (loadedValue) openLightbox(att, loadedValue, "image");
+        });
+      } else if (previewSpec.kind === "video") {
+        mediaNode = document.createElement("video");
+        mediaNode.className = "att-video";
+        mediaNode.controls = true;
+        mediaNode.playsInline = true;
+        mediaNode.preload = "metadata";
+      } else if (previewSpec.kind === "pdf") {
+        mediaNode = document.createElement("iframe");
+        mediaNode.className = "att-pdf";
+        mediaNode.title = att.name || "Document preview";
+      } else {
+        mediaNode = document.createElement("pre");
+        mediaNode.className = "att-doc-text";
+      }
+      previewWrap.appendChild(mediaNode);
 
       previewBtn = document.createElement("button");
       previewBtn.type = "button";
       previewBtn.className = "btn btn--outline fs-12";
       previewBtn.textContent = "Preview";
 
+      if (previewSpec.kind !== "image") {
+        expandBtn = document.createElement("button");
+        expandBtn.type = "button";
+        expandBtn.className = "btn btn--outline fs-12 is-hidden";
+        expandBtn.textContent = "Full view";
+        expandBtn.addEventListener("click", (e) => {
+          if (selectMode) return;
+          e.stopPropagation();
+          if (loadedValue !== null) openLightbox(att, loadedValue, previewSpec.kind);
+        });
+      }
+
       const loadPreview = async () => {
         if (!previewWrap.classList.contains("is-hidden")) {
+          if (previewSpec.kind === "video" && mediaNode) mediaNode.pause();
           previewWrap.classList.add("is-hidden");
           previewBtn.textContent = "Preview";
           return;
         }
-        if (img.dataset.loaded === "1" && img.src) {
+        if (mediaNode.dataset.loaded === "1" && loadedValue !== null) {
           previewWrap.classList.remove("is-hidden");
           previewBtn.textContent = "Hide preview";
           return;
@@ -503,11 +666,17 @@ function renderMessage(item) {
         previewBtn.disabled = true;
         previewBtn.textContent = "Loading...";
         try {
-          const objUrl = await getPreviewObjectUrl(att, safeMime);
-          img.src = objUrl;
-          img.dataset.loaded = "1";
+          if (previewSpec.kind === "text" || previewSpec.kind === "zip") {
+            loadedValue = await getPreviewText(att, previewSpec.kind);
+            mediaNode.textContent = loadedValue;
+          } else {
+            loadedValue = await getPreviewObjectUrl(att, previewSpec.mime);
+            mediaNode.src = loadedValue;
+          }
+          mediaNode.dataset.loaded = "1";
           previewWrap.classList.remove("is-hidden");
           previewBtn.textContent = "Hide preview";
+          if (expandBtn) expandBtn.classList.remove("is-hidden");
         } catch (err) {
           if (err && err.code === "NOT_FOUND") {
             markUnavailable();
@@ -524,18 +693,18 @@ function renderMessage(item) {
         e.stopPropagation();
         loadPreview();
       });
-      img.addEventListener("click", (e) => {
-        if (selectMode) return;
-        e.stopPropagation();
-        if (img.src) openLightbox(att, img.src);
-      });
 
       card.appendChild(previewWrap);
       actions.appendChild(previewBtn);
+      if (expandBtn) actions.appendChild(expandBtn);
 
       if (missingAttachmentIds.has(att.id) || isExpiredByTime) {
         markUnavailable();
-      } else if (chatPrefs.autoPreviewImages && (att.size || 0) <= AUTO_PREVIEW_MAX_BYTES) {
+      } else if (
+        previewSpec.kind === "image" &&
+        chatPrefs.autoPreviewImages &&
+        (att.size || 0) <= AUTO_PREVIEW_MAX_BYTES
+      ) {
         loadPreview();
       }
     } else if (missingAttachmentIds.has(att.id) || isExpiredByTime) {
@@ -1295,7 +1464,9 @@ lightboxDlBtn?.addEventListener("click", async () => {
   try {
     const blob = await decryptAttachmentBlob(
       activeLightboxAtt,
-      getSafeImageMime(activeLightboxAtt) || "application/octet-stream"
+      getPreviewSpec(activeLightboxAtt)?.mime ||
+        activeLightboxAtt.mime ||
+        "application/octet-stream"
     );
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1334,7 +1505,28 @@ function showAttachError(fileName, msg) {
   attachError.appendChild(box);
 }
 
+let uploadCancelled = false;
+
+function setUploadProgress(fileName, pct, detailText) {
+  if (!attachChip) return;
+  attachChip.classList.remove("is-hidden");
+  if (attachNameEl) attachNameEl.textContent = fileName;
+  if (attachSizeEl) attachSizeEl.textContent = detailText;
+  if (attachProgFill) attachProgFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+}
+
+function clearUploadProgress() {
+  if (attachChip) attachChip.classList.add("is-hidden");
+  if (attachProgFill) attachProgFill.style.width = "0%";
+  if (attachBtn) attachBtn.disabled = false;
+  if (attachInput) attachInput.value = "";
+}
+
 attachBtn?.addEventListener("click", () => attachInput?.click());
+attachRemoveBtn?.addEventListener("click", () => {
+  uploadCancelled = true;
+  clearUploadProgress();
+});
 
 attachInput?.addEventListener("change", async () => {
   const file = attachInput.files?.[0];
@@ -1342,8 +1534,15 @@ attachInput?.addEventListener("change", async () => {
   if (attachError) attachError.textContent = "";
   if (file.size <= 0 || file.size > MAX_ATT_BYTES) {
     showAttachError(file.name, "This file is over 100 MB.");
+    clearUploadProgress();
     return;
   }
+  uploadCancelled = false;
+  if (attachBtn) attachBtn.disabled = true;
+  const totalMb = (file.size / (1024 * 1024)).toFixed(1);
+  const sizeHint = file.size >= 1048576 ? `${totalMb} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+  setUploadProgress(file.name, 4, `Preparing (${sizeHint})...`);
+
   try {
     const fileKey = randomFileKey();
     const numChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
@@ -1351,11 +1550,13 @@ attachInput?.addEventListener("change", async () => {
     const expectedCipherBytes = file.size + numChunks * 44;
     if (expectedCipherBytes > MAX_ATT_BYTES) {
       showAttachError(file.name, "This file is over 100 MB.");
+      clearUploadProgress();
       return;
     }
     const manifestB64 = toB64u(
       new TextEncoder().encode(JSON.stringify({ v: 1, chunks: numChunks }))
     );
+    setUploadProgress(file.name, 8, `Initializing (${sizeHint})...`);
     const initResp = await fetch("/v1/attachments/init", {
       method: "POST",
       headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
@@ -1368,10 +1569,23 @@ attachInput?.addEventListener("change", async () => {
     const initBody = await initResp.json().catch(() => ({}));
     if (!initResp.ok) {
       showAttachError(file.name, initBody.error || "Upload failed.");
+      clearUploadProgress();
       return;
     }
 
     for (let idx = 0; idx < numChunks; idx += 1) {
+      if (uploadCancelled) {
+        clearUploadProgress();
+        return;
+      }
+      const startPct = Math.round(10 + (idx / numChunks) * 82);
+      const sentBytes = Math.min(file.size, idx * CHUNK_SIZE);
+      const sentHint =
+        file.size >= 1048576
+          ? `${(sentBytes / 1048576).toFixed(1)} / ${totalMb} MB`
+          : `${Math.round(sentBytes / 1024)} / ${Math.max(1, Math.round(file.size / 1024))} KB`;
+      setUploadProgress(file.name, startPct, `Uploading ${startPct}% (${sentHint})`);
+
       const slice = new Uint8Array(
         await file.slice(idx * CHUNK_SIZE, (idx + 1) * CHUNK_SIZE).arrayBuffer()
       );
@@ -1389,10 +1603,18 @@ attachInput?.addEventListener("change", async () => {
       });
       if (!upResp.ok) {
         showAttachError(file.name, "Upload failed.");
+        clearUploadProgress();
         return;
       }
+      const donePct = Math.round(10 + ((idx + 1) / numChunks) * 82);
+      setUploadProgress(file.name, donePct, `Uploading ${donePct}% (${sizeHint})`);
     }
 
+    if (uploadCancelled) {
+      clearUploadProgress();
+      return;
+    }
+    setUploadProgress(file.name, 95, "Finalizing encrypted file...");
     const compResp = await fetch("/v1/attachments/complete", {
       method: "POST",
       headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
@@ -1400,12 +1622,14 @@ attachInput?.addEventListener("change", async () => {
     });
     if (!compResp.ok) {
       showAttachError(file.name, "Upload failed.");
+      clearUploadProgress();
       return;
     }
     const compBody = await compResp.json().catch(() => ({}));
     const replySnapshot = activeReplyTo ? { ...activeReplyTo } : null;
     clearReplySelection();
 
+    setUploadProgress(file.name, 98, "Sending encrypted message...");
     await sendEncryptedPayload({
       v: 1,
       type: "attachment",
@@ -1423,9 +1647,10 @@ attachInput?.addEventListener("change", async () => {
           compBody.retention_until || new Date(Date.now() + 3 * 86400 * 1000).toISOString(),
       },
     });
-    attachInput.value = "";
+    clearUploadProgress();
   } catch (_err) {
     showAttachError(file.name, "Upload failed.");
+    clearUploadProgress();
   }
 });
 
