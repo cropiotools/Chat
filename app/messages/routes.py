@@ -15,7 +15,7 @@ from sqlalchemy import delete, select
 from app.extensions import db, limiter, socketio
 from app.models.account import Account, AccountVault
 from app.models.device import Device
-from app.models.messaging import Conversation, ConversationMember, MessageEnvelope
+from app.models.messaging import Attachment, BackupVersion, Conversation, ConversationMember, MessageEnvelope
 from app.security.decorators import require_auth
 from app.security.entry_gate import has_valid_entry_gate
 from app.security.errors import uniform_404
@@ -627,3 +627,84 @@ def delete_message_envelopes():
     )
     db.session.commit()
     return jsonify({"ok": True, "deleted": res.rowcount or 0}), 200
+
+
+@messages_bp.post("/v1/messages/clear")
+@require_auth(require_trusted_device=True)
+@limiter.limit("20 per 5 minutes")
+def clear_chat_history():
+    """Clear caller's inbox envelopes, own uploaded media, and vault backup for last_1d, last_2d, or all."""
+    from app.attachments.routes import _unlink_blob_safely
+    from app.security.audit import log_audit_event
+
+    data = request.get_json(silent=True) or {}
+    conv_id_raw = data.get("conversation_id")
+    scope = (data.get("scope") or "").strip()
+    if not conv_id_raw or scope not in ("last_1d", "last_2d", "all"):
+        return jsonify({"error": "Invalid clear request."}), 400
+    try:
+        conv_id = uuid.UUID(conv_id_raw)
+    except ValueError:
+        return jsonify({"error": "Invalid conversation."}), 400
+
+    member = db.session.get(ConversationMember, (conv_id, g.current_account.id))
+    if member is None or member.status != "active":
+        return uniform_404()
+
+    now = datetime.now(timezone.utc)
+    cutoff = None
+    if scope == "last_1d":
+        cutoff = now - timedelta(days=1)
+    elif scope == "last_2d":
+        cutoff = now - timedelta(days=2)
+
+    own_device_ids = db.session.scalars(
+        select(Device.id).where(Device.account_id == g.current_account.id)
+    ).all()
+
+    env_deleted = 0
+    att_deleted = 0
+    if own_device_ids:
+        env_q = delete(MessageEnvelope).where(
+            MessageEnvelope.conversation_id == conv_id,
+            MessageEnvelope.recipient_device_id.in_(own_device_ids),
+        )
+        if cutoff is not None:
+            env_q = env_q.where(MessageEnvelope.server_received_at >= cutoff)
+        env_deleted = db.session.execute(env_q).rowcount or 0
+
+        att_stmt = select(Attachment).where(
+            Attachment.conversation_id == conv_id,
+            Attachment.uploader_device_id.in_(own_device_ids),
+        )
+        if cutoff is not None:
+            att_stmt = att_stmt.where(Attachment.created_at >= cutoff)
+        atts = db.session.scalars(att_stmt).all()
+        for att_row in atts:
+            _unlink_blob_safely(att_row.storage_key)
+            db.session.delete(att_row)
+        att_deleted = len(atts)
+
+    if scope == "all":
+        db.session.execute(
+            delete(BackupVersion).where(
+                BackupVersion.account_id == g.current_account.id,
+                BackupVersion.kind == "vault",
+            )
+        )
+
+    log_audit_event(
+        "chat_cleared",
+        "success",
+        actor_account_id=g.current_account.id,
+        meta={"scope": scope, "envelopes": env_deleted, "attachments": att_deleted},
+    )
+    db.session.commit()
+    return jsonify(
+        {
+            "ok": True,
+            "scope": scope,
+            "envelopes_deleted": env_deleted,
+            "attachments_deleted": att_deleted,
+        }
+    ), 200

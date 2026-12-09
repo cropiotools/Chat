@@ -10,6 +10,7 @@ import {
   encryptEnvelopeForDevice,
   encryptWithLocalKey,
   ensureE2EEKeys,
+  idbClearHistory,
   idbDeleteHistoryItem,
   idbGet,
   idbSet,
@@ -54,6 +55,12 @@ const lightboxText = document.getElementById("lightbox-text");
 const lightboxName = document.getElementById("lightbox-name");
 const lightboxDlBtn = document.getElementById("lightbox-download");
 const lightboxCloseBtn = document.getElementById("lightbox-close");
+const clearChatBtn = document.getElementById("clear-chat-btn");
+const clearModal = document.getElementById("clear-modal");
+const clearCloseBtn = document.getElementById("clear-close-btn");
+const clear2dBtn = document.getElementById("clear-2d-btn");
+const clear1dBtn = document.getElementById("clear-1d-btn");
+const clearAllBtn = document.getElementById("clear-all-btn");
 const attachChip = document.getElementById("attach-chip");
 const attachNameEl = document.getElementById("attach-name");
 const attachSizeEl = document.getElementById("attach-size");
@@ -1115,7 +1122,7 @@ async function restoreFromVaultBackup() {
   }
 }
 
-function scheduleVaultBackupSync() {
+function scheduleVaultBackupSync(allowEmpty = false) {
   if (!canSyncVaultBackup || !convState) return;
   if (vaultSyncTimer) clearTimeout(vaultSyncTimer);
   vaultSyncTimer = setTimeout(async () => {
@@ -1123,7 +1130,7 @@ function scheduleVaultBackupSync() {
       const items = (await loadEncryptedHistory(convState.conversation_id)).filter(
         (it) => it && it.idempotency_key && !deletedKeys.has(it.idempotency_key)
       );
-      if (items.length === 0) return;
+      if (items.length === 0 && !allowEmpty) return;
       const { encryptedBlobB64, ciphertextDigestB64 } = await encryptWithLocalKey(items);
       await fetch("/v1/backups", {
         method: "POST",
@@ -1137,7 +1144,89 @@ function scheduleVaultBackupSync() {
     } catch (_err) {
       // Non-fatal; will retry on next message event.
     }
-  }, 2500);
+  }, allowEmpty ? 200 : 2500);
+}
+
+function closeClearModal() {
+  if (clearModal) clearModal.classList.add("is-hidden");
+}
+
+async function clearChatScope(scope) {
+  if (!convState) return;
+  const clearBtns = [clear2dBtn, clear1dBtn, clearAllBtn].filter(Boolean);
+  for (const b of clearBtns) b.disabled = true;
+  try {
+    clearReplySelection();
+    exitSelectMode();
+    if (scope === "all") {
+      await idbClearHistory();
+      deletedKeys.clear();
+      await idbSet("prefs", "deleted_keys", []);
+      seenIds.clear();
+      itemMap.clear();
+      selectedKeys.clear();
+      for (const url of previewUrlCache.values()) URL.revokeObjectURL(url);
+      previewUrlCache.clear();
+      textPreviewCache.clear();
+      pdfMetaCache.clear();
+      if (threadEl) {
+        for (const node of Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)"))) {
+          node.remove();
+        }
+      }
+      updateEmptyState();
+    } else {
+      const cutoffMs = Date.now() - (scope === "last_1d" ? 1 : 2) * 86400 * 1000;
+      const allHist = await loadEncryptedHistory(convState.conversation_id);
+      const candidates = new Map(itemMap);
+      for (const h of allHist) {
+        if (h && h.idempotency_key && !candidates.has(h.idempotency_key)) {
+          candidates.set(h.idempotency_key, h);
+        }
+      }
+      for (const [key, item] of candidates.entries()) {
+        const ts = new Date(item.sent_at || item.server_received_at || 0).getTime();
+        if (Number.isFinite(ts) && ts >= cutoffMs) {
+          await idbDeleteHistoryItem(item);
+          deletedKeys.add(key);
+          seenIds.delete(key);
+          itemMap.delete(key);
+          selectedKeys.delete(key);
+          if (item.attachment && previewUrlCache.has(item.attachment.id)) {
+            URL.revokeObjectURL(previewUrlCache.get(item.attachment.id));
+            previewUrlCache.delete(item.attachment.id);
+          }
+          if (threadEl) {
+            for (const node of Array.from(threadEl.children)) {
+              if (node.dataset && node.dataset.msgKey === key) node.remove();
+            }
+          }
+        }
+      }
+      const trimmed = Array.from(deletedKeys).slice(-500);
+      deletedKeys = new Set(trimmed);
+      await idbSet("prefs", "deleted_keys", trimmed);
+      updateEmptyState();
+    }
+
+    const resp = await fetch("/v1/messages/clear", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: convState.conversation_id,
+        scope,
+      }),
+    });
+    syncRotatedCsrf(resp);
+    if (scope !== "all") {
+      scheduleVaultBackupSync(true);
+    }
+    closeClearModal();
+  } catch (_err) {
+    showBanner("Could not finish clearing chat.", "warn");
+  } finally {
+    for (const b of clearBtns) b.disabled = false;
+  }
 }
 
 async function syncHistoryToOwnDevices(refreshConv = false) {
@@ -1590,6 +1679,16 @@ lightboxEl?.addEventListener("click", (e) => {
     closeLightbox();
   }
 });
+clearChatBtn?.addEventListener("click", () => clearModal?.classList.remove("is-hidden"));
+clearCloseBtn?.addEventListener("click", closeClearModal);
+clearModal?.addEventListener("click", (e) => {
+  if (e.target && e.target.dataset && e.target.dataset.closeClear === "1") {
+    closeClearModal();
+  }
+});
+clear2dBtn?.addEventListener("click", () => clearChatScope("last_2d"));
+clear1dBtn?.addEventListener("click", () => clearChatScope("last_1d"));
+clearAllBtn?.addEventListener("click", () => clearChatScope("all"));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && lightboxEl && !lightboxEl.classList.contains("is-hidden")) {
     closeLightbox();

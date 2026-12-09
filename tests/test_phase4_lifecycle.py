@@ -489,3 +489,94 @@ def test_account_vault_passphrase_office_login_and_db_backups(app):
     assert stream_r.status_code == 200
     assert "text/event-stream" in stream_r.headers["Content-Type"]
     assert b": connected" in stream_r.data
+
+    # Clear chat (last_1d, last_2d, all) scopes envelopes and uploaded media accurately.
+    from datetime import datetime, timedelta, timezone
+    from app.models.messaging import Attachment, MessageEnvelope
+
+    office_dev_id = uuid.UUID(ok_data["device_id"])
+    owner_acc_id = db.session.get(Device, office_dev_id).account_id
+    now = datetime.now(timezone.utc)
+    # Seed 3 envelopes for office device: recent (2h ago), 36h ago, and 4d ago.
+    for key_name, age in (("clr-2h", timedelta(hours=2)), ("clr-36h", timedelta(hours=36)), ("clr-4d", timedelta(days=4))):
+        db.session.add(
+            MessageEnvelope(
+                conversation_id=uuid.UUID(conv_id),
+                sender_device_id=office_dev_id,
+                recipient_device_id=office_dev_id,
+                ciphertext=b"ct",
+                protocol_version=1,
+                server_received_at=now - age,
+                idempotency_key=key_name,
+            )
+        )
+    # Also seed 2 attachments uploaded by office_dev: recent (2h) and old (4d).
+    att_recent = Attachment(
+        conversation_id=uuid.UUID(conv_id),
+        uploader_device_id=office_dev_id,
+        storage_key=uuid.uuid4().hex,
+        encrypted_manifest=b"m",
+        ciphertext_bytes=5,
+        ciphertext_blob=b"12345",
+        created_at=now - timedelta(hours=2),
+    )
+    att_old = Attachment(
+        conversation_id=uuid.UUID(conv_id),
+        uploader_device_id=office_dev_id,
+        storage_key=uuid.uuid4().hex,
+        encrypted_manifest=b"m",
+        ciphertext_bytes=5,
+        ciphertext_blob=b"12345",
+        created_at=now - timedelta(days=4),
+    )
+    db.session.add_all([att_recent, att_old])
+    db.session.commit()
+
+    # Clear last 1 day -> removes 2h message & 2h attachment, keeps 36h & 4d.
+    r1 = office.post(
+        "/v1/messages/clear",
+        headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "scope": "last_1d"},
+        base_url="https://localhost:5000",
+    )
+    assert r1.status_code == 200
+    assert r1.get_json()["attachments_deleted"] == 1
+    rem_keys_1 = {
+        e.idempotency_key
+        for e in db.session.query(MessageEnvelope).filter_by(recipient_device_id=office_dev_id).all()
+    }
+    assert "clr-2h" not in rem_keys_1
+    assert {"clr-36h", "clr-4d"}.issubset(rem_keys_1)
+
+    # Clear last 2 days -> removes 36h message, keeps 4d message & 4d attachment.
+    r2 = office.post(
+        "/v1/messages/clear",
+        headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "scope": "last_2d"},
+        base_url="https://localhost:5000",
+    )
+    assert r2.status_code == 200
+    rem_keys_2 = {
+        e.idempotency_key
+        for e in db.session.query(MessageEnvelope).filter_by(recipient_device_id=office_dev_id).all()
+    }
+    assert "clr-36h" not in rem_keys_2
+    assert "clr-4d" in rem_keys_2
+    assert db.session.get(Attachment, att_old.id) is not None
+
+    # Clear all -> deletes remaining envelopes, old attachment, and vault backups for caller.
+    r_all = office.post(
+        "/v1/messages/clear",
+        headers={"X-CSRF-Token": ok_data["csrf_token"], "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "scope": "all"},
+        base_url="https://localhost:5000",
+    )
+    assert r_all.status_code == 200
+    assert db.session.query(MessageEnvelope).filter_by(recipient_device_id=office_dev_id).count() == 0
+    assert db.session.get(Attachment, att_old.id) is None
+    assert (
+        db.session.query(BackupVersion)
+        .filter_by(account_id=owner_acc_id, kind="vault")
+        .count()
+        == 0
+    )

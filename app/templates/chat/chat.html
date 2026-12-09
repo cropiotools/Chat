@@ -23,6 +23,9 @@
       <button id="select-toggle-btn" class="btn btn--outline chatbar__verify" type="button" aria-pressed="false">
         <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Select</span>
       </button>
+      <button id="clear-chat-btn" class="btn btn--outline chatbar__verify" type="button" aria-haspopup="dialog">
+        <span>Clear</span>
+      </button>
       <a class="btn btn--outline chatbar__verify" href="/verify">
         <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Verify
       </a>
@@ -80,6 +83,28 @@
       <video id="lightbox-video" class="lightbox__media is-hidden" controls playsinline></video>
       <iframe id="lightbox-pdf" class="lightbox__pdf is-hidden" title="Document preview"></iframe>
       <pre id="lightbox-text" class="lightbox__text is-hidden"></pre>
+    </div>
+  </div>
+
+  <div id="clear-modal" class="lightbox is-hidden" role="dialog" aria-modal="true" aria-labelledby="clear-modal-title">
+    <div class="lightbox__backdrop" data-close-clear="1"></div>
+    <div class="lightbox__panel clearmodal__panel">
+      <div class="lightbox__bar">
+        <h2 id="clear-modal-title" class="fs-17">Clear chat</h2>
+        <button id="clear-close-btn" class="btn btn--quiet fs-12" type="button">Close</button>
+      </div>
+      <p class="muted fs-13">Clears messages and uploaded media on this device and from your account relay.</p>
+      <div class="stack stack--tight">
+        <button id="clear-2d-btn" class="btn btn--outline btn--block" type="button">
+          Clear last 2 days (48h) chat &amp; media
+        </button>
+        <button id="clear-1d-btn" class="btn btn--outline btn--block" type="button">
+          Clear last 1 day (24h) chat &amp; media
+        </button>
+        <button id="clear-all-btn" class="btn btn--danger btn--block" type="button">
+          Clear all chat &amp; media
+        </button>
+      </div>
     </div>
   </div>
 
