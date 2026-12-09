@@ -274,7 +274,8 @@ def upload_prekeys(device_id: uuid.UUID):
     data = request.get_json(silent=True) or {}
     dev = g.current_device
 
-    # Allow setting the 32-byte Ed25519 identity key once if initial login used Web Crypto placeholder.
+    # Sync caller's own Ed25519 identity key when onboarding or unlocking a synced Vault (proven by spk_sig).
+    spk = data.get("signed_prekey")
     if data.get("identity_key"):
         try:
             id_key = _b64u_dec(data["identity_key"])
@@ -284,10 +285,22 @@ def upload_prekeys(device_id: uuid.UUID):
             return jsonify({"error": "Identity key must be 32 bytes."}), 400
         if dev.public_identity_key != id_key:
             has_any_pk = db.session.scalar(select(Prekey.id).where(Prekey.device_id == dev.id))
-            if dev.state == "pending" or has_any_pk is None:
+            spk_ok = False
+            if spk:
+                try:
+                    spk_pub = _b64u_dec(spk["public_key"])
+                    spk_sig = _b64u_dec(spk["signature"])
+                    spk_ok = len(spk_pub) == 32 and _verify_ed25519(id_key, spk_pub, spk_sig)
+                except Exception:
+                    spk_ok = False
+            if dev.state == "pending" or has_any_pk is None or spk_ok:
                 dev.public_identity_key = id_key
-
-    spk = data.get("signed_prekey")
+                log_audit_event(
+                    "device_identity_synced",
+                    "success",
+                    actor_account_id=g.current_account.id,
+                    meta={"device_id": str(dev.id)},
+                )
     if spk:
         try:
             spk_pub = _b64u_dec(spk["public_key"])

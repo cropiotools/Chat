@@ -27,6 +27,7 @@ const threadEl = document.getElementById("chat-thread");
 const emptyEl = document.getElementById("chat-empty");
 const formEl = document.getElementById("chat-composer");
 const inputEl = document.getElementById("chat-input");
+const sendBtnEl = document.getElementById("chat-send-btn");
 const verifyBadge = document.getElementById("verify-badge");
 const bannerSlot = document.getElementById("chat-banner");
 const typingEl = document.getElementById("typing-indicator");
@@ -54,6 +55,8 @@ let selectMode = false;
 let lastTypingSentAt = 0;
 let typingStopTimer = null;
 let activeLightboxAtt = null;
+let isFetchingMessages = false;
+let isSendingText = false;
 const seenIds = new Set();
 const itemMap = new Map();
 const selectedKeys = new Set();
@@ -660,7 +663,8 @@ async function syncHistoryToOwnDevices(refreshConv = false) {
 }
 
 async function fetchNewMessages() {
-  if (!convState) return;
+  if (!convState || isFetchingMessages) return;
+  isFetchingMessages = true;
   try {
     const prevCursor = lastCursor;
     const r = await fetch(`/v1/messages?cursor=${lastCursor}`);
@@ -736,11 +740,14 @@ async function fetchNewMessages() {
     }
   } catch (_netErr) {
     showBanner("You are offline. Waiting to reconnect.", "muted");
+  } finally {
+    isFetchingMessages = false;
   }
 }
 
 export async function sendEncryptedPayload(payloadObj) {
   const curResp = await fetch("/v1/conversations/current");
+  syncRotatedCsrf(curResp);
   if (!curResp.ok) throw new Error("Could not load conversation.");
   convState = await curResp.json();
 
@@ -767,9 +774,28 @@ export async function sendEncryptedPayload(payloadObj) {
       envelopes,
     }),
   });
+  syncRotatedCsrf(resp);
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
     throw new Error(err.error || "Could not send message.");
+  }
+  const respJson = await resp.json().catch(() => ({}));
+  if (payloadObj.type === "text" || payloadObj.type === "attachment") {
+    const myItem = {
+      conversation_id: convState.conversation_id,
+      server_seq: respJson.envelopes?.[0]?.server_seq || Date.now(),
+      server_received_at: new Date().toISOString(),
+      expires_at: null,
+      idempotency_key: idempotencyKey,
+      sender_account_id: convState.self.id,
+      sender_display_name: convState.self.display_name,
+      text: payloadObj.text || "",
+      sent_at: payloadObj.sent_at,
+      attachment: payloadObj.attachment || null,
+    };
+    await saveEncryptedHistoryItem(myItem);
+    renderMessage(myItem);
+    scheduleVaultBackupSync();
   }
   await fetchNewMessages();
 }
@@ -844,6 +870,12 @@ if (formEl && inputEl) {
     sendTypingSignal(false);
   });
 
+  if (sendBtnEl) {
+    // Prevent blur on tap/click so mobile keyboards do not collapse & swallow the 1st tap.
+    sendBtnEl.addEventListener("pointerdown", (e) => e.preventDefault());
+    sendBtnEl.addEventListener("mousedown", (e) => e.preventDefault());
+  }
+
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -853,11 +885,13 @@ if (formEl && inputEl) {
 
   formEl.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (isSendingText) return;
     const text = inputEl.value.trim();
     if (!text) return;
     if (typingStopTimer) clearTimeout(typingStopTimer);
     lastTypingSentAt = 0;
-    inputEl.disabled = true;
+    isSendingText = true;
+    if (sendBtnEl) sendBtnEl.disabled = true;
     try {
       await sendEncryptedPayload({
         v: 1,
@@ -869,7 +903,8 @@ if (formEl && inputEl) {
     } catch (err) {
       showBanner(err && err.message ? err.message : "Could not send message.", "warn");
     } finally {
-      inputEl.disabled = false;
+      isSendingText = false;
+      if (sendBtnEl) sendBtnEl.disabled = false;
       inputEl.focus();
     }
   });

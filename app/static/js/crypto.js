@@ -122,7 +122,16 @@ export async function ensureE2EEKeys() {
 export async function syncOwnKeysAndDeviceList(csrf, selfAccountId, selfDeviceId) {
   await sodium.ready;
   const state = await ensureE2EEKeys();
-  if (!state.uploaded) {
+
+  const devResp = await fetch(`/v1/accounts/${selfAccountId}/devices`);
+  if (!devResp.ok) return state;
+  let devData = await devResp.json();
+  const selfServerDev = (devData.devices || []).find((d) => d.id === selfDeviceId);
+  const serverKeyMismatch = Boolean(
+    selfServerDev && selfServerDev.public_identity_key !== state.identityPub
+  );
+
+  if (!state.uploaded || serverKeyMismatch) {
     const r = await fetch(`/v1/devices/${selfDeviceId}/prekeys`, {
       method: "POST",
       headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
@@ -135,13 +144,12 @@ export async function syncOwnKeysAndDeviceList(csrf, selfAccountId, selfDeviceId
     if (r.ok) {
       state.uploaded = true;
       await idbSet("e2ee", "identity", state);
+      const refreshDev = await fetch(`/v1/accounts/${selfAccountId}/devices`);
+      if (refreshDev.ok) devData = await refreshDev.json();
     }
   }
 
   // Ensure a signed device list exists on the server for our account.
-  const devResp = await fetch(`/v1/accounts/${selfAccountId}/devices`);
-  if (!devResp.ok) return state;
-  const devData = await devResp.json();
   const trustedIds = devData.devices
     .filter((d) => d.state === "trusted")
     .map((d) => ({ id: d.id, pk: d.public_identity_key }));
@@ -152,9 +160,15 @@ export async function syncOwnKeysAndDeviceList(csrf, selfAccountId, selfDeviceId
       const listObj = JSON.parse(
         new TextDecoder().decode(fromB64u(devData.device_list.signed_list))
       );
-      const currentIds = trustedIds.map((d) => d.id).sort().join(",");
-      const listedIds = (listObj.devices || []).map((d) => d.id).sort().join(",");
-      if (currentIds !== listedIds) needPublish = true;
+      const currentPairs = trustedIds
+        .map((d) => `${d.id}:${d.pk}`)
+        .sort()
+        .join(",");
+      const listedPairs = (listObj.devices || [])
+        .map((d) => `${d.id}:${d.pk}`)
+        .sort()
+        .join(",");
+      if (currentPairs !== listedPairs) needPublish = true;
     } catch (_e) {
       needPublish = true;
     }
