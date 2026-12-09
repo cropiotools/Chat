@@ -62,7 +62,7 @@ def main() -> None:
     from waitress import serve
 
     # ident=None omits the Server header so no stack/version leaks.
-    serve(application, host=args.host, port=args.port, ident=None)
+    serve(application, host=args.host, port=args.port, threads=16, ident=None)
 
 
 if __name__ == "__main__":

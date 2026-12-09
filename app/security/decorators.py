@@ -70,7 +70,8 @@ def require_auth(
             if needs_rotation:
                 new_raw_sid, new_raw_csrf, sess = rotate_server_session(sess)
 
-            db.session.commit()
+            if db.session.dirty or db.session.new or db.session.deleted:
+                db.session.commit()
 
             g.current_session = sess
             g.current_account = account

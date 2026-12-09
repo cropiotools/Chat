@@ -140,10 +140,12 @@ def load_active_session(raw_sid: str | None) -> tuple[Session | None, bool]:
         (now - _as_utc(sess.created_at)) >= timedelta(minutes=rotate_mins)
     )
 
-    sess.last_seen_at = now
-    sess.idle_expires_at = min(
-        _as_utc(sess.absolute_expires_at), now + timedelta(minutes=idle_mins)
-    )
+    # Throttle DB writes on high-frequency GET polls to at most once every 30s.
+    if needs_rotation or (now - _as_utc(sess.last_seen_at)) >= timedelta(seconds=30):
+        sess.last_seen_at = now
+        sess.idle_expires_at = min(
+            _as_utc(sess.absolute_expires_at), now + timedelta(minutes=idle_mins)
+        )
     return sess, needs_rotation
 
 

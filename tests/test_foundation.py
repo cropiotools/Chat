@@ -202,11 +202,12 @@ def test_wsgi_waitress_entrypoint(monkeypatch):
 
     served = {}
 
-    def fake_serve(app_obj, host, port, ident=None):
+    def fake_serve(app_obj, host, port, ident=None, threads=4, **_kwargs):
         served["app"] = app_obj
         served["host"] = host
         served["port"] = port
         served["ident"] = ident
+        served["threads"] = threads
 
     import waitress
 
@@ -218,6 +219,7 @@ def test_wsgi_waitress_entrypoint(monkeypatch):
         "host": "0.0.0.0",
         "port": 5050,
         "ident": None,
+        "threads": 16,
     }
 
 

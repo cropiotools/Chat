@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import base64
+import json
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, current_app, g, jsonify, render_template, request, send_from_directory
+from flask import Blueprint, Response, current_app, g, jsonify, render_template, request, send_from_directory, stream_with_context
 from sqlalchemy import delete, select
 
 from app.extensions import db, limiter, socketio
@@ -124,7 +125,69 @@ def lock_page():
 
 _TYPING_LOCK = threading.Lock()
 _TYPING_UNTIL: dict[tuple[str, str], float] = {}
-_TYPING_TTL_SECONDS = 6.0
+_TYPING_TTL_SECONDS = 5.0
+
+_STREAM_LOCK = threading.Lock()
+_STREAM_COND = threading.Condition(_STREAM_LOCK)
+# conv_id -> (msg_seq, typing_seq, typing_actor_id, typing_flag)
+_STREAM_STATE: dict[str, tuple[int, int, str, bool]] = {}
+
+
+def _signal_conv(conv_id: uuid.UUID, kind: str, actor_account_id: uuid.UUID, flag: bool = True) -> None:
+    key = str(conv_id)
+    with _STREAM_COND:
+        m_seq, t_seq, t_actor, t_flag = _STREAM_STATE.get(key, (0, 0, "", False))
+        if kind == "message":
+            _STREAM_STATE[key] = (m_seq + 1, t_seq, t_actor, t_flag)
+        else:
+            _STREAM_STATE[key] = (m_seq, t_seq + 1, str(actor_account_id), flag)
+        _STREAM_COND.notify_all()
+
+
+@messages_bp.get("/v1/stream")
+@require_auth(require_trusted_device=True)
+def stream_events():
+    """Real-time content-free SSE wakeup stream for instant message & typing delivery."""
+    conv, _partner = _get_conv_and_partner_readonly(g.current_account)
+    conv_key = str(conv.id)
+    self_acc_id = str(g.current_account.id)
+    stream_ttl = 0.2 if current_app.config.get("TESTING") else 25.0
+    # Release DB connection immediately before holding the HTTP stream open.
+    db.session.remove()
+
+    @stream_with_context
+    def _gen():
+        with _STREAM_COND:
+            last_m, last_t, _a, _f = _STREAM_STATE.get(conv_key, (0, 0, "", False))
+        yield ": connected\n\n"
+        deadline = time.monotonic() + stream_ttl
+        while time.monotonic() < deadline:
+            with _STREAM_COND:
+                cur = _STREAM_STATE.get(conv_key) or (0, 0, "", False)
+                if cur[0] == last_m and cur[1] == last_t:
+                    _STREAM_COND.wait(timeout=min(12.0, max(0.05, deadline - time.monotonic())))
+                    cur = _STREAM_STATE.get(conv_key) or (0, 0, "", False)
+                cur_m, cur_t, actor_id, flag = cur
+                events_out: list[str] = []
+                if cur_m > last_m:
+                    last_m = cur_m
+                    events_out.append(f"event: update\ndata: {json.dumps({'type': 'message'})}\n\n")
+                if cur_t > last_t:
+                    last_t = cur_t
+                    if actor_id != self_acc_id:
+                        events_out.append(
+                            f"event: update\ndata: {json.dumps({'type': 'typing', 'typing': flag})}\n\n"
+                        )
+            if events_out:
+                for chunk in events_out:
+                    yield chunk
+                continue
+            yield ": keepalive\n\n"
+
+    resp = Response(_gen(), mimetype="text/event-stream")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
 
 
 def _set_typing(conv_id: uuid.UUID, account_id: uuid.UUID, is_typing: bool) -> None:
@@ -413,6 +476,7 @@ def send_message():
             }
         )
     _set_typing(conv.id, g.current_account.id, False)
+    _signal_conv(conv.id, "message", g.current_account.id, False)
 
     for rec_dev_id in notify_devices:
         socketio.emit(
@@ -504,6 +568,7 @@ def set_typing_status():
 
     is_typing = bool(data.get("typing", True))
     _set_typing(conv_id, g.current_account.id, is_typing)
+    _signal_conv(conv_id, "typing", g.current_account.id, is_typing)
 
     conv, partner = _get_conv_and_partner_readonly(g.current_account)
     if partner is not None and conv.id == conv_id:

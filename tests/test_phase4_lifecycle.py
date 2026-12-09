@@ -473,3 +473,10 @@ def test_account_vault_passphrase_office_login_and_db_backups(app):
     )
     assert o_del.status_code == 200
     assert o_del.get_json()["deleted"] == 2
+
+    # Real-time SSE wakeup stream enforces auth (404 anon) and serves event-stream for members.
+    assert app.test_client().get("/v1/stream", base_url="https://localhost:5000").status_code == 404
+    stream_r = pc.get("/v1/stream", base_url="https://localhost:5000")
+    assert stream_r.status_code == 200
+    assert "text/event-stream" in stream_r.headers["Content-Type"]
+    assert b": connected" in stream_r.data

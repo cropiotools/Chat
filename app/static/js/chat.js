@@ -822,9 +822,7 @@ async function fetchNewMessages() {
           sent_at: plain.sent_at,
           attachment: plain.attachment || null,
         };
-        await saveEncryptedHistoryItem(item);
         renderMessage(item);
-        scheduleVaultBackupSync();
         if (
           initialSyncDone &&
           !alreadySeen &&
@@ -832,6 +830,8 @@ async function fetchNewMessages() {
         ) {
           notifyIncomingMessage();
         }
+        saveEncryptedHistoryItem(item).catch(() => null);
+        scheduleVaultBackupSync();
       } catch (_decErr) {
         // Ignore envelope not decryptable with current key.
       }
@@ -989,10 +989,40 @@ async function initChat() {
   await restoreFromVaultBackup();
   await fetchNewMessages();
   initialSyncDone = true;
-  await syncHistoryToOwnDevices(false);
+  syncHistoryToOwnDevices(false).catch(() => null);
+
+  let sseLive = false;
+  if ("EventSource" in window) {
+    try {
+      const es = new EventSource("/v1/stream");
+      window.addEventListener("pagehide", () => es.close());
+      es.addEventListener("open", () => {
+        sseLive = true;
+      });
+      es.addEventListener("error", () => {
+        sseLive = false;
+      });
+      es.addEventListener("update", (ev) => {
+        try {
+          const payload = JSON.parse(ev.data || "{}");
+          if (payload.type === "typing") {
+            updateTypingBanner(Boolean(payload.typing));
+          } else {
+            fetchNewMessages();
+          }
+        } catch (_e) {
+          fetchNewMessages();
+        }
+      });
+    } catch (_e) {
+      sseLive = false;
+    }
+  }
+
   setInterval(() => {
     pollCount += 1;
-    if (document.hidden && pollCount % 3 !== 0) return;
+    if (document.hidden && pollCount % 4 !== 0) return;
+    if (sseLive && pollCount % 4 !== 0) return;
     fetchNewMessages();
   }, 1000);
 }

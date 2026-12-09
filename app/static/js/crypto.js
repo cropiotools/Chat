@@ -5,9 +5,12 @@ import sodium from "../vendor/sodium/libsodium-wrappers.mjs";
 
 const DB_NAME = "duet-keys";
 const DB_VER = 2;
+let cachedDbPromise = null;
+let cachedIdentityState = null;
 
 function openDb() {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VER);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -16,9 +19,18 @@ function openDb() {
       if (!db.objectStoreNames.contains("prefs")) db.createObjectStore("prefs");
       if (!db.objectStoreNames.contains("history")) db.createObjectStore("history");
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => { cachedDbPromise = null; };
+      db.onversionchange = () => { db.close(); cachedDbPromise = null; };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error);
+    };
   });
+  return cachedDbPromise;
 }
 
 export async function idbGet(store, key) {
@@ -32,6 +44,9 @@ export async function idbGet(store, key) {
 }
 
 export async function idbSet(store, key, val) {
+  if (store === "e2ee" && key === "identity") {
+    cachedIdentityState = val;
+  }
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readwrite");
@@ -81,6 +96,9 @@ export function fromB64u(str) {
 
 export async function ensureE2EEKeys() {
   await sodium.ready;
+  if (cachedIdentityState && cachedIdentityState.identityPub && cachedIdentityState.identityPriv) {
+    return cachedIdentityState;
+  }
   let state = await idbGet("e2ee", "identity");
   let valid = false;
   if (state && state.identityPub && state.identityPriv) {
@@ -116,6 +134,7 @@ export async function ensureE2EEKeys() {
     };
     await idbSet("e2ee", "identity", state);
   }
+  cachedIdentityState = state;
   return state;
 }
 
