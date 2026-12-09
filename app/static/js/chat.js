@@ -114,7 +114,7 @@ function getPreviewSpec(att) {
   if (name.endsWith(".mov")) return { kind: "video", mime: "video/quicktime" };
   if (name.endsWith(".ogv")) return { kind: "video", mime: "video/ogg" };
 
-  if (rawMime === "application/pdf" || name.endsWith(".pdf")) {
+  if (rawMime === "application/pdf" || rawMime === "application/x-pdf" || name.endsWith(".pdf")) {
     return { kind: "pdf", mime: "application/pdf" };
   }
   if (
@@ -203,9 +203,32 @@ async function decryptAttachmentBlob(att, mime = "application/octet-stream") {
   return new Blob([plainBytes], { type: mime });
 }
 
-async function getPreviewObjectUrl(att, safeMime) {
+const pdfMetaCache = new Map();
+
+function parsePdfSummary(bytes) {
+  try {
+    const sample = new TextDecoder("latin1").decode(bytes.slice(0, 65536));
+    const tail = bytes.length > 65536 ? new TextDecoder("latin1").decode(bytes.slice(-65536)) : sample;
+    const verMatch = sample.match(/%PDF-(\d\.\d)/);
+    const matches = Array.from((sample + tail).matchAll(/\/Type\s*\/Pages\b[^]*?\/Count\s+(\d+)/g));
+    const maxPages = matches.reduce((best, m) => Math.max(best, Number(m[1]) || 0), 0);
+    const kb = Math.max(1, Math.round(bytes.length / 1024));
+    const parts = [verMatch ? `PDF ${verMatch[1]}` : "PDF document"];
+    if (maxPages > 0) parts.push(`${maxPages} page${maxPages === 1 ? "" : "s"}`);
+    parts.push(`${kb} KB`);
+    return parts.join(" · ");
+  } catch (_e) {
+    return "PDF document";
+  }
+}
+
+async function getPreviewObjectUrl(att, safeMime, includePdfMeta = false) {
   if (previewUrlCache.has(att.id)) return previewUrlCache.get(att.id);
-  const blob = await decryptAttachmentBlob(att, safeMime);
+  const plainBytes = await decryptAttachmentBytes(att);
+  if (includePdfMeta) {
+    pdfMetaCache.set(att.id, parsePdfSummary(plainBytes));
+  }
+  const blob = new Blob([plainBytes], { type: safeMime });
   const url = URL.createObjectURL(blob);
   previewUrlCache.set(att.id, url);
   return url;
@@ -607,6 +630,7 @@ function renderMessage(item) {
       const previewWrap = document.createElement("div");
       previewWrap.className = "att-preview is-hidden";
       let mediaNode = null;
+      let pdfMetaBar = null;
       let loadedValue = null;
 
       if (previewSpec.kind === "image") {
@@ -625,6 +649,10 @@ function renderMessage(item) {
         mediaNode.playsInline = true;
         mediaNode.preload = "metadata";
       } else if (previewSpec.kind === "pdf") {
+        pdfMetaBar = document.createElement("div");
+        pdfMetaBar.className = "att-pdf-meta";
+        pdfMetaBar.textContent = "PDF document";
+        previewWrap.appendChild(pdfMetaBar);
         mediaNode = document.createElement("iframe");
         mediaNode.className = "att-pdf";
         mediaNode.title = att.name || "Document preview";
@@ -638,6 +666,16 @@ function renderMessage(item) {
       previewBtn.type = "button";
       previewBtn.className = "btn btn--outline fs-12";
       previewBtn.textContent = "Preview";
+
+      let openPdfLink = null;
+      if (previewSpec.kind === "pdf") {
+        openPdfLink = document.createElement("a");
+        openPdfLink.className = "btn btn--outline fs-12 is-hidden";
+        openPdfLink.target = "_blank";
+        openPdfLink.rel = "noopener noreferrer";
+        openPdfLink.textContent = "Open PDF";
+        openPdfLink.addEventListener("click", (e) => e.stopPropagation());
+      }
 
       if (previewSpec.kind !== "image") {
         expandBtn = document.createElement("button");
@@ -670,8 +708,19 @@ function renderMessage(item) {
             loadedValue = await getPreviewText(att, previewSpec.kind);
             mediaNode.textContent = loadedValue;
           } else {
-            loadedValue = await getPreviewObjectUrl(att, previewSpec.mime);
+            loadedValue = await getPreviewObjectUrl(
+              att,
+              previewSpec.mime,
+              previewSpec.kind === "pdf"
+            );
             mediaNode.src = loadedValue;
+            if (pdfMetaBar) {
+              pdfMetaBar.textContent = pdfMetaCache.get(att.id) || "PDF document";
+            }
+            if (openPdfLink) {
+              openPdfLink.href = loadedValue;
+              openPdfLink.classList.remove("is-hidden");
+            }
           }
           mediaNode.dataset.loaded = "1";
           previewWrap.classList.remove("is-hidden");
@@ -696,6 +745,7 @@ function renderMessage(item) {
 
       card.appendChild(previewWrap);
       actions.appendChild(previewBtn);
+      if (openPdfLink) actions.appendChild(openPdfLink);
       if (expandBtn) actions.appendChild(expandBtn);
 
       if (missingAttachmentIds.has(att.id) || isExpiredByTime) {
@@ -1515,11 +1565,21 @@ function setUploadProgress(fileName, pct, detailText) {
   if (attachProgFill) attachProgFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
 }
 
-function clearUploadProgress() {
+function clearUploadProgress(tempMsgKey = null) {
   if (attachChip) attachChip.classList.add("is-hidden");
   if (attachProgFill) attachProgFill.style.width = "0%";
   if (attachBtn) attachBtn.disabled = false;
   if (attachInput) attachInput.value = "";
+  if (tempMsgKey && threadEl) {
+    seenIds.delete(tempMsgKey);
+    itemMap.delete(tempMsgKey);
+    for (const node of Array.from(threadEl.children)) {
+      if (node.dataset && node.dataset.msgKey === tempMsgKey) {
+        node.remove();
+      }
+    }
+    updateEmptyState();
+  }
 }
 
 attachBtn?.addEventListener("click", () => attachInput?.click());
@@ -1541,7 +1601,25 @@ attachInput?.addEventListener("change", async () => {
   if (attachBtn) attachBtn.disabled = true;
   const totalMb = (file.size / (1024 * 1024)).toFixed(1);
   const sizeHint = file.size >= 1048576 ? `${totalMb} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-  setUploadProgress(file.name, 4, `Preparing (${sizeHint})...`);
+  const tempUploadKey = `uploading:${crypto.randomUUID()}`;
+  const replySnapshot = activeReplyTo ? { ...activeReplyTo } : null;
+
+  // Render an immediate in-thread bubble showing live upload + sending progress.
+  renderMessage({
+    conversation_id: convState.conversation_id,
+    idempotency_key: tempUploadKey,
+    sender_account_id: convState.self.id,
+    sender_display_name: convState.self.display_name,
+    text: `${file.name} (${sizeHint})`,
+    sent_at: new Date().toISOString(),
+    reply_to: replySnapshot,
+    pending: true,
+  });
+  const setBothProgress = (pct, label) => {
+    setUploadProgress(file.name, pct, label);
+    updateMessageMetaStatus(tempUploadKey, label);
+  };
+  setBothProgress(4, `Preparing (${sizeHint})...`);
 
   try {
     const fileKey = randomFileKey();
@@ -1550,13 +1628,13 @@ attachInput?.addEventListener("change", async () => {
     const expectedCipherBytes = file.size + numChunks * 44;
     if (expectedCipherBytes > MAX_ATT_BYTES) {
       showAttachError(file.name, "This file is over 100 MB.");
-      clearUploadProgress();
+      clearUploadProgress(tempUploadKey);
       return;
     }
     const manifestB64 = toB64u(
       new TextEncoder().encode(JSON.stringify({ v: 1, chunks: numChunks }))
     );
-    setUploadProgress(file.name, 8, `Initializing (${sizeHint})...`);
+    setBothProgress(8, `Initializing (${sizeHint})...`);
     const initResp = await fetch("/v1/attachments/init", {
       method: "POST",
       headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
@@ -1566,16 +1644,17 @@ attachInput?.addEventListener("change", async () => {
         expected_ciphertext_bytes: expectedCipherBytes,
       }),
     });
+    syncRotatedCsrf(initResp);
     const initBody = await initResp.json().catch(() => ({}));
     if (!initResp.ok) {
       showAttachError(file.name, initBody.error || "Upload failed.");
-      clearUploadProgress();
+      clearUploadProgress(tempUploadKey);
       return;
     }
 
     for (let idx = 0; idx < numChunks; idx += 1) {
       if (uploadCancelled) {
-        clearUploadProgress();
+        clearUploadProgress(tempUploadKey);
         return;
       }
       const startPct = Math.round(10 + (idx / numChunks) * 82);
@@ -1584,7 +1663,7 @@ attachInput?.addEventListener("change", async () => {
         file.size >= 1048576
           ? `${(sentBytes / 1048576).toFixed(1)} / ${totalMb} MB`
           : `${Math.round(sentBytes / 1024)} / ${Math.max(1, Math.round(file.size / 1024))} KB`;
-      setUploadProgress(file.name, startPct, `Uploading ${startPct}% (${sentHint})`);
+      setBothProgress(startPct, `Uploading ${startPct}% (${sentHint})`);
 
       const slice = new Uint8Array(
         await file.slice(idx * CHUNK_SIZE, (idx + 1) * CHUNK_SIZE).arrayBuffer()
@@ -1601,40 +1680,43 @@ attachInput?.addEventListener("change", async () => {
         headers: { "X-CSRF-Token": getCsrf(), "X-Chunk-Index": String(idx) },
         body: frame,
       });
+      syncRotatedCsrf(upResp);
       if (!upResp.ok) {
-        showAttachError(file.name, "Upload failed.");
-        clearUploadProgress();
+        const upErr = await upResp.json().catch(() => ({}));
+        showAttachError(file.name, upErr.error || "Upload failed.");
+        clearUploadProgress(tempUploadKey);
         return;
       }
       const donePct = Math.round(10 + ((idx + 1) / numChunks) * 82);
-      setUploadProgress(file.name, donePct, `Uploading ${donePct}% (${sizeHint})`);
+      setBothProgress(donePct, `Uploading ${donePct}% (${sizeHint})`);
     }
 
     if (uploadCancelled) {
-      clearUploadProgress();
+      clearUploadProgress(tempUploadKey);
       return;
     }
-    setUploadProgress(file.name, 95, "Finalizing encrypted file...");
+    setBothProgress(95, "Finalizing encrypted file...");
     const compResp = await fetch("/v1/attachments/complete", {
       method: "POST",
       headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
       body: JSON.stringify({ upload_token: initBody.upload_token }),
     });
+    syncRotatedCsrf(compResp);
+    const compBody = await compResp.json().catch(() => ({}));
     if (!compResp.ok) {
-      showAttachError(file.name, "Upload failed.");
-      clearUploadProgress();
+      showAttachError(file.name, compBody.error || "Upload failed.");
+      clearUploadProgress(tempUploadKey);
       return;
     }
-    const compBody = await compResp.json().catch(() => ({}));
-    const replySnapshot = activeReplyTo ? { ...activeReplyTo } : null;
-    clearReplySelection();
 
-    setUploadProgress(file.name, 98, "Sending encrypted message...");
+    setBothProgress(98, "Sending encrypted message...");
+    clearReplySelection();
+    const sentAtIso = new Date().toISOString();
     await sendEncryptedPayload({
       v: 1,
       type: "attachment",
       text: "",
-      sent_at: new Date().toISOString(),
+      sent_at: sentAtIso,
       reply_to: replySnapshot,
       attachment: {
         id: initBody.attachment_id,
@@ -1647,10 +1729,10 @@ attachInput?.addEventListener("change", async () => {
           compBody.retention_until || new Date(Date.now() + 3 * 86400 * 1000).toISOString(),
       },
     });
-    clearUploadProgress();
-  } catch (_err) {
-    showAttachError(file.name, "Upload failed.");
-    clearUploadProgress();
+    clearUploadProgress(tempUploadKey);
+  } catch (err) {
+    showAttachError(file.name, (err && err.message) || "Upload failed.");
+    clearUploadProgress(tempUploadKey);
   }
 });
 
