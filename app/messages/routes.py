@@ -35,6 +35,27 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
+def _get_conv_and_partner_readonly(current_account: Account) -> tuple[Conversation, Account | None]:
+    """Fast read-only room + partner lookup for polling and typing endpoints (avoids commit on every poll)."""
+    conv = db.session.scalar(select(Conversation).order_by(Conversation.created_at.asc()))
+    if conv is None:
+        return ensure_room_conversation(current_account)
+    member = db.session.get(ConversationMember, (conv.id, current_account.id))
+    if member is None or member.status != "active":
+        return ensure_room_conversation(current_account)
+    partner = db.session.scalar(
+        select(Account)
+        .join(ConversationMember, ConversationMember.account_id == Account.id)
+        .where(
+            ConversationMember.conversation_id == conv.id,
+            ConversationMember.status == "active",
+            Account.id != current_account.id,
+            Account.status == "approved",
+        )
+    )
+    return conv, partner
+
+
 def ensure_room_conversation(current_account: Account) -> tuple[Conversation, Account | None]:
     """Get or create the single two-member conversation and sync approved members."""
     conv = db.session.scalar(select(Conversation).order_by(Conversation.created_at.asc()))
@@ -229,7 +250,7 @@ def list_messages():
         return jsonify({"error": "Invalid cursor."}), 400
     limit = min(max(int(request.args.get("limit", "100") or 100), 1), 100)
 
-    conv, partner = ensure_room_conversation(g.current_account)
+    conv, partner = _get_conv_and_partner_readonly(g.current_account)
     member = db.session.get(ConversationMember, (conv.id, g.current_account.id))
     if member is None or member.status != "active":
         return uniform_404()
@@ -484,7 +505,7 @@ def set_typing_status():
     is_typing = bool(data.get("typing", True))
     _set_typing(conv_id, g.current_account.id, is_typing)
 
-    conv, partner = ensure_room_conversation(g.current_account)
+    conv, partner = _get_conv_and_partner_readonly(g.current_account)
     if partner is not None and conv.id == conv_id:
         partner_devices = db.session.scalars(
             select(Device).where(Device.account_id == partner.id, Device.state == "trusted")

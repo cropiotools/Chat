@@ -207,10 +207,15 @@ function updateTypingBanner(isTyping) {
   if (!typingEl) return;
   if (isTyping && convState) {
     if (typingTextEl) {
-      const partnerName = convState.partner ? convState.partner.display_name : "Partner";
-      typingTextEl.textContent = `${partnerName} is typing`;
+      typingTextEl.textContent = convState.partner
+        ? convState.partner.display_name
+        : "Partner";
+    }
+    if (threadEl && typingEl.parentElement === threadEl) {
+      threadEl.appendChild(typingEl);
     }
     typingEl.classList.remove("is-hidden");
+    if (threadEl) threadEl.scrollTop = threadEl.scrollHeight;
   } else {
     typingEl.classList.add("is-hidden");
   }
@@ -238,7 +243,7 @@ function cursorStorageKey() {
 
 function updateEmptyState() {
   if (!emptyEl || !threadEl) return;
-  const hasMsgs = threadEl.querySelector(".msg") !== null;
+  const hasMsgs = threadEl.querySelector(".msg:not(.msg--typing)") !== null;
   emptyEl.classList.toggle("is-hidden", hasMsgs);
 }
 
@@ -520,11 +525,13 @@ function renderMessage(item) {
   msg.append(sender, bubble, meta);
   // Insert in timestamp order so synced history interleaves cleanly.
   const myTs = Number(msg.dataset.ts || 0);
-  const afterNode = Array.from(threadEl.querySelectorAll(".msg")).find(
+  const afterNode = Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)")).find(
     (el) => Number(el.dataset.ts || 0) > myTs
   );
   if (afterNode) {
     threadEl.insertBefore(msg, afterNode);
+  } else if (typingEl && typingEl.parentElement === threadEl) {
+    threadEl.insertBefore(msg, typingEl);
   } else {
     threadEl.appendChild(msg);
   }
@@ -985,8 +992,9 @@ async function initChat() {
   await syncHistoryToOwnDevices(false);
   setInterval(() => {
     pollCount += 1;
+    if (document.hidden && pollCount % 3 !== 0) return;
     fetchNewMessages();
-  }, 1800);
+  }, 1000);
 }
 
 enableNotifBtn?.addEventListener("click", async () => {
@@ -1016,14 +1024,14 @@ if (formEl && inputEl) {
       return;
     }
     const now = Date.now();
-    if (now - lastTypingSentAt >= 2500) {
+    if (now - lastTypingSentAt >= 1200) {
       lastTypingSentAt = now;
       sendTypingSignal(true);
     }
     typingStopTimer = setTimeout(() => {
       lastTypingSentAt = 0;
       sendTypingSignal(false);
-    }, 4500);
+    }, 3200);
   });
 
   inputEl.addEventListener("blur", () => {

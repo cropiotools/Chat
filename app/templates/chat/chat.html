@@ -46,11 +46,12 @@
       <p class="empty__title">No messages yet</p>
       <p>Say hello — messages are encrypted on your device.</p>
     </div>
-  </div>
-
-  <div id="typing-indicator" class="typing chat-typing is-hidden" role="status" aria-live="polite">
-    <span class="typing__dots" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span id="typing-text">Typing</span>
+    <div id="typing-indicator" class="msg msg--them msg--typing is-hidden" role="status" aria-live="polite">
+      <p id="typing-text" class="msg__sender"></p>
+      <div class="bubble bubble--typing" aria-label="Partner is typing">
+        <span class="typing__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+    </div>
   </div>
 
   <div id="select-bar" class="selectbar is-hidden" role="region" aria-label="Message selection actions">
