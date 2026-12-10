@@ -1196,8 +1196,8 @@ tr.row--hl { background: var(--accent-tint); }
   background: var(--muted);
   flex: none;
 }
-.presence--online { color: var(--ok); }
-.presence--online .presence__dot { background: var(--ok); }
+.presence--online { color: var(--success); }
+.presence--online .presence__dot { background: var(--success); }
 .presence--offline { color: var(--muted); }
 
 .msg__ticks {
@@ -1208,7 +1208,11 @@ tr.row--hl { background: var(--accent-tint); }
 .tick__ico {
   width: 15px;
   height: 14px;
+  fill: none;
+  stroke: currentColor;
   stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .tick--single,
 .tick--double {
@@ -1219,6 +1223,11 @@ tr.row--hl { background: var(--accent-tint); }
 }
 [data-theme="dark"] .tick--read {
   color: #38bdf8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tick--read {
+    color: #38bdf8;
+  }
 }
 
 
