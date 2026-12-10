@@ -580,3 +580,96 @@ def test_account_vault_passphrase_office_login_and_db_backups(app):
         .count()
         == 0
     )
+
+
+def test_delivery_read_watermarks_and_online_presence(app):
+    ctx = _setup_two_users_with_ed25519(app)
+    oc = ctx["owner"]["client"]
+    pc = ctx["partner"]["client"]
+    o_csrf = ctx["owner"]["csrf"]
+    p_csrf = ctx["partner"]["csrf"]
+
+    conv = oc.get("/v1/conversations/current", base_url="https://localhost:5000").get_json()
+    conv_id = conv["conversation_id"]
+    o_dev_id = conv["self"]["device_id"]
+    p_acc_id = conv["partner"]["id"]
+    p_dev_id = next(d["device_id"] for d in conv["trusted_devices"] if d["account_id"] == p_acc_id)
+
+    # Initially partner has not polled or connected, so partner is offline and watermarks are 0.
+    o_initial = oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000")
+    assert o_initial.status_code == 200
+    assert o_initial.get_json()["partner_online"] is False
+    assert o_initial.get_json()["partner_delivered_seq"] == 0
+    assert o_initial.get_json()["partner_read_seq"] == 0
+
+    # Owner sends an encrypted fan-out message addressed to partner first, then owner device.
+    msg_resp = oc.post(
+        "/v1/messages",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        json={
+            "conversation_id": conv_id,
+            "idempotency_key": "tick-msg-1",
+            "protocol_version": 1,
+            "envelopes": [
+                {"recipient_device_id": p_dev_id, "ciphertext": _b64u(b"cipher-p")},
+                {"recipient_device_id": o_dev_id, "ciphertext": _b64u(b"cipher-o")},
+            ],
+        },
+        base_url="https://localhost:5000",
+    )
+    assert msg_resp.status_code == 201
+    seqs_by_dev = {
+        e["recipient_device_id"]: e["server_seq"]
+        for e in msg_resp.get_json()["envelopes"]
+    }
+    sender_seq = seqs_by_dev[o_dev_id]
+
+    # Before partner fetches: partner still offline and partner_delivered_seq == 0 (single tick).
+    o_before = oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()
+    assert o_before["partner_online"] is False
+    assert o_before["partner_delivered_seq"] == 0
+    assert o_before["partner_read_seq"] == 0
+
+    # Partner fetches messages -> online becomes True & partner_delivered_seq covers sender_seq (double tick).
+    p_fetch = pc.get("/v1/messages?cursor=0", base_url="https://localhost:5000")
+    assert p_fetch.status_code == 200
+    p_cursor = p_fetch.get_json()["next_cursor"]
+    o_delivered = oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()
+    assert o_delivered["partner_online"] is True
+    assert o_delivered["partner_delivered_seq"] >= sender_seq
+    assert o_delivered["partner_read_seq"] == 0
+
+    # Partner marks read up to partner's cursor -> group max normalizes fan-out so sender_seq <= partner_read_seq.
+    read_r = pc.post(
+        "/v1/receipts",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"conversation_id": conv_id, "kind": "read", "up_to_seq": p_cursor},
+        base_url="https://localhost:5000",
+    )
+    assert read_r.status_code == 200
+    o_read = oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()
+    assert o_read["partner_read_seq"] >= sender_seq
+
+    # Explicit offline presence beacon (pagehide) turns partner_online False immediately.
+    off_r = pc.post(
+        "/v1/presence",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"online": False},
+        base_url="https://localhost:5000",
+    )
+    assert off_r.status_code == 200
+    assert oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_online"] is False
+
+    # Re-polling brings partner back Online, and logout flips partner back Offline immediately.
+    assert pc.get(f"/v1/messages?cursor={p_cursor}", base_url="https://localhost:5000").status_code == 200
+    assert oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_online"] is True
+    assert (
+        pc.post(
+            "/v1/auth/logout",
+            headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+            base_url="https://localhost:5000",
+        ).status_code
+        == 200
+    )
+    assert oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_online"] is False
+

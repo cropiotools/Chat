@@ -1183,4 +1183,43 @@ tr.row--hl { background: var(--accent-tint); }
   .authcard { padding: var(--s-5); }
 }
 
+.presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.presence__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.presence--online { color: var(--ok); }
+.presence--online .presence__dot { background: var(--ok); }
+.presence--offline { color: var(--muted); }
+
+.msg__ticks {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+.tick__ico {
+  width: 15px;
+  height: 14px;
+  stroke-width: 2;
+}
+.tick--single,
+.tick--double {
+  color: var(--muted);
+}
+.tick--read {
+  color: #0284c7;
+}
+[data-theme="dark"] .tick--read {
+  color: #38bdf8;
+}
+
+
 

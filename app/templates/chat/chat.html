@@ -17,7 +17,14 @@
         </span>
         {% endif %}
       </span>
-      <span class="chatbar__sub">Messages are encrypted on your device</span>
+      <span class="chatbar__sub">
+        <span id="chat-presence" class="presence presence--offline">
+          <span class="presence__dot" aria-hidden="true"></span>
+          <span id="chat-presence-text">Offline</span>
+        </span>
+        <span aria-hidden="true"> · </span>
+        <span>Messages are encrypted on your device</span>
+      </span>
     </div>
     <div class="topbar__end">
       <button id="select-toggle-btn" class="btn btn--outline chatbar__verify" type="button" aria-pressed="false">

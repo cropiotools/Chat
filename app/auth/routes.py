@@ -536,6 +536,9 @@ def complete_first_device_setup():
 @auth_bp.post("/v1/auth/logout")
 @require_auth(require_trusted_device=False)
 def logout():
+    from app.messages.routes import mark_account_device_offline
+
+    mark_account_device_offline(g.current_account.id, g.current_device.id)
     revoke_session(g.current_session, "logout")
     log_audit_event(
         "logout",

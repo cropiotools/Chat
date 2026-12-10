@@ -7,10 +7,11 @@ import json
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, Response, current_app, g, jsonify, render_template, request, send_from_directory, stream_with_context
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app.extensions import db, limiter, socketio
 from app.models.account import Account, AccountVault
@@ -123,66 +124,230 @@ def lock_page():
     return render_template("chat/lock.html", has_vault=has_vault)
 
 
+@dataclass
+class _ConvStreamState:
+    msg_seq: int = 0
+    typing_seq: int = 0
+    typing_actor_id: str = ""
+    typing_flag: bool = False
+    receipt_seq: int = 0
+    receipt_actor_id: str = ""
+    receipt_delivered_seq: int = 0
+    receipt_read_seq: int = 0
+    presence_seq: int = 0
+    presence_actor_id: str = ""
+
+
 _TYPING_LOCK = threading.Lock()
 _TYPING_UNTIL: dict[tuple[str, str], float] = {}
 _TYPING_TTL_SECONDS = 5.0
 
+_PRESENCE_TTL_SECONDS = 15.0
+_PRESENCE_STREAM_GRACE_SECONDS = 5.0
+_ACTIVE_STREAM_IDS: dict[tuple[str, str], dict[str, set[str]]] = {}
+_DEVICE_PRESENCE_UNTIL: dict[tuple[str, str, str], float] = {}
+
 _STREAM_LOCK = threading.Lock()
 _STREAM_COND = threading.Condition(_STREAM_LOCK)
-# conv_id -> (msg_seq, typing_seq, typing_actor_id, typing_flag)
-_STREAM_STATE: dict[str, tuple[int, int, str, bool]] = {}
+_STREAM_STATE: dict[str, _ConvStreamState] = {}
 
 
-def _signal_conv(conv_id: uuid.UUID, kind: str, actor_account_id: uuid.UUID, flag: bool = True) -> None:
+def _is_account_online_locked(conv_key: str, acc_key: str, now: float | None = None) -> bool:
+    now_ts = time.monotonic() if now is None else now
+    dev_streams = _ACTIVE_STREAM_IDS.get((conv_key, acc_key))
+    if dev_streams and any(uids for uids in dev_streams.values()):
+        return True
+    for (ck, ak, dk), exp in list(_DEVICE_PRESENCE_UNTIL.items()):
+        if exp <= now_ts:
+            _DEVICE_PRESENCE_UNTIL.pop((ck, ak, dk), None)
+        elif ck == conv_key and ak == acc_key:
+            return True
+    return False
+
+
+def _is_account_online(conv_id: uuid.UUID, account_id: uuid.UUID) -> bool:
+    with _STREAM_COND:
+        return _is_account_online_locked(str(conv_id), str(account_id))
+
+
+def _bump_presence_locked(conv_key: str, acc_key: str) -> None:
+    st = _STREAM_STATE.setdefault(conv_key, _ConvStreamState())
+    st.presence_seq += 1
+    st.presence_actor_id = acc_key
+    _STREAM_COND.notify_all()
+
+
+def _mark_presence(
+    conv_id: uuid.UUID,
+    account_id: uuid.UUID,
+    device_id: uuid.UUID,
+    ttl: float = _PRESENCE_TTL_SECONDS,
+) -> None:
+    conv_key, acc_key, dev_key = str(conv_id), str(account_id), str(device_id)
+    now = time.monotonic()
+    with _STREAM_COND:
+        was = _is_account_online_locked(conv_key, acc_key, now)
+        key = (conv_key, acc_key, dev_key)
+        _DEVICE_PRESENCE_UNTIL[key] = max(_DEVICE_PRESENCE_UNTIL.get(key, 0.0), now + ttl)
+        if not was:
+            _bump_presence_locked(conv_key, acc_key)
+
+
+def _mark_device_offline(
+    conv_id: uuid.UUID,
+    account_id: uuid.UUID,
+    device_id: uuid.UUID,
+) -> None:
+    conv_key, acc_key, dev_key = str(conv_id), str(account_id), str(device_id)
+    now = time.monotonic()
+    with _STREAM_COND:
+        was = _is_account_online_locked(conv_key, acc_key, now)
+        _DEVICE_PRESENCE_UNTIL.pop((conv_key, acc_key, dev_key), None)
+        dev_streams = _ACTIVE_STREAM_IDS.get((conv_key, acc_key))
+        if dev_streams:
+            dev_streams.pop(dev_key, None)
+            if not dev_streams:
+                _ACTIVE_STREAM_IDS.pop((conv_key, acc_key), None)
+        if was and not _is_account_online_locked(conv_key, acc_key, now):
+            _bump_presence_locked(conv_key, acc_key)
+
+
+def mark_account_device_offline(account_id: uuid.UUID, device_id: uuid.UUID) -> None:
+    """Clear presence immediately when an account signs out of a device."""
+    acc_key, dev_key = str(account_id), str(device_id)
+    now = time.monotonic()
+    with _STREAM_COND:
+        conv_keys = (
+            {ck for (ck, ak) in _ACTIVE_STREAM_IDS if ak == acc_key}
+            | {ck for (ck, ak, _dk) in _DEVICE_PRESENCE_UNTIL if ak == acc_key}
+            | set(_STREAM_STATE.keys())
+        )
+        for conv_key in conv_keys:
+            was = _is_account_online_locked(conv_key, acc_key, now)
+            _DEVICE_PRESENCE_UNTIL.pop((conv_key, acc_key, dev_key), None)
+            dev_streams = _ACTIVE_STREAM_IDS.get((conv_key, acc_key))
+            if dev_streams:
+                dev_streams.pop(dev_key, None)
+                if not dev_streams:
+                    _ACTIVE_STREAM_IDS.pop((conv_key, acc_key), None)
+            if was and not _is_account_online_locked(conv_key, acc_key, now):
+                _bump_presence_locked(conv_key, acc_key)
+
+
+def _signal_conv(
+    conv_id: uuid.UUID,
+    kind: str,
+    actor_account_id: uuid.UUID,
+    flag: bool = True,
+    delivered_seq: int = 0,
+    read_seq: int = 0,
+) -> None:
     key = str(conv_id)
     with _STREAM_COND:
-        m_seq, t_seq, t_actor, t_flag = _STREAM_STATE.get(key, (0, 0, "", False))
+        st = _STREAM_STATE.setdefault(key, _ConvStreamState())
         if kind == "message":
-            _STREAM_STATE[key] = (m_seq + 1, t_seq, t_actor, t_flag)
+            st.msg_seq += 1
+        elif kind == "receipt":
+            st.receipt_seq += 1
+            st.receipt_actor_id = str(actor_account_id)
+            st.receipt_delivered_seq = delivered_seq
+            st.receipt_read_seq = read_seq
         else:
-            _STREAM_STATE[key] = (m_seq, t_seq + 1, str(actor_account_id), flag)
+            st.typing_seq += 1
+            st.typing_actor_id = str(actor_account_id)
+            st.typing_flag = flag
         _STREAM_COND.notify_all()
 
 
 @messages_bp.get("/v1/stream")
 @require_auth(require_trusted_device=True)
 def stream_events():
-    """Real-time content-free SSE wakeup stream for instant message & typing delivery."""
+    """Real-time content-free SSE wakeup stream for messages, typing, receipts, and presence."""
     conv, _partner = _get_conv_and_partner_readonly(g.current_account)
     conv_key = str(conv.id)
     self_acc_id = str(g.current_account.id)
-    stream_ttl = 0.2 if current_app.config.get("TESTING") else 25.0
+    self_dev_id = str(g.current_device.id)
+    is_testing = bool(current_app.config.get("TESTING"))
+    stream_ttl = 0.2 if is_testing else 25.0
+    stream_uid = uuid.uuid4().hex
     # Release DB connection immediately before holding the HTTP stream open.
     db.session.remove()
 
     @stream_with_context
     def _gen():
         with _STREAM_COND:
-            last_m, last_t, _a, _f = _STREAM_STATE.get(conv_key, (0, 0, "", False))
-        yield ": connected\n\n"
-        deadline = time.monotonic() + stream_ttl
-        while time.monotonic() < deadline:
+            was_online = _is_account_online_locked(conv_key, self_acc_id)
+            dev_map = _ACTIVE_STREAM_IDS.setdefault((conv_key, self_acc_id), {})
+            dev_map.setdefault(self_dev_id, set()).add(stream_uid)
+            if not was_online:
+                _bump_presence_locked(conv_key, self_acc_id)
+            st = _STREAM_STATE.setdefault(conv_key, _ConvStreamState())
+            last_m = st.msg_seq
+            last_t = st.typing_seq
+            last_r = st.receipt_seq
+            last_p = st.presence_seq
+        try:
+            yield ": connected\n\n"
+            deadline = time.monotonic() + stream_ttl
+            while time.monotonic() < deadline:
+                with _STREAM_COND:
+                    st = _STREAM_STATE.setdefault(conv_key, _ConvStreamState())
+                    if (
+                        st.msg_seq == last_m
+                        and st.typing_seq == last_t
+                        and st.receipt_seq == last_r
+                        and st.presence_seq == last_p
+                    ):
+                        _STREAM_COND.wait(timeout=min(12.0, max(0.05, deadline - time.monotonic())))
+                        st = _STREAM_STATE.setdefault(conv_key, _ConvStreamState())
+                    events_out: list[str] = []
+                    if st.msg_seq > last_m:
+                        last_m = st.msg_seq
+                        events_out.append(f"event: update\ndata: {json.dumps({'type': 'message'})}\n\n")
+                    if st.typing_seq > last_t:
+                        last_t = st.typing_seq
+                        if st.typing_actor_id != self_acc_id:
+                            events_out.append(
+                                f"event: update\ndata: {json.dumps({'type': 'typing', 'typing': st.typing_flag})}\n\n"
+                            )
+                    if st.receipt_seq > last_r:
+                        last_r = st.receipt_seq
+                        if st.receipt_actor_id != self_acc_id:
+                            events_out.append(
+                                "event: update\n"
+                                f"data: {json.dumps({'type': 'receipt', 'delivered_seq': st.receipt_delivered_seq, 'read_seq': st.receipt_read_seq})}\n\n"
+                            )
+                    if st.presence_seq > last_p:
+                        last_p = st.presence_seq
+                        if st.presence_actor_id and st.presence_actor_id != self_acc_id:
+                            online_now = _is_account_online_locked(conv_key, st.presence_actor_id)
+                            events_out.append(
+                                f"event: update\ndata: {json.dumps({'type': 'presence', 'online': online_now})}\n\n"
+                            )
+                if events_out:
+                    for chunk in events_out:
+                        yield chunk
+                    continue
+                yield ": keepalive\n\n"
+        finally:
+            now = time.monotonic()
             with _STREAM_COND:
-                cur = _STREAM_STATE.get(conv_key) or (0, 0, "", False)
-                if cur[0] == last_m and cur[1] == last_t:
-                    _STREAM_COND.wait(timeout=min(12.0, max(0.05, deadline - time.monotonic())))
-                    cur = _STREAM_STATE.get(conv_key) or (0, 0, "", False)
-                cur_m, cur_t, actor_id, flag = cur
-                events_out: list[str] = []
-                if cur_m > last_m:
-                    last_m = cur_m
-                    events_out.append(f"event: update\ndata: {json.dumps({'type': 'message'})}\n\n")
-                if cur_t > last_t:
-                    last_t = cur_t
-                    if actor_id != self_acc_id:
-                        events_out.append(
-                            f"event: update\ndata: {json.dumps({'type': 'typing', 'typing': flag})}\n\n"
-                        )
-            if events_out:
-                for chunk in events_out:
-                    yield chunk
-                continue
-            yield ": keepalive\n\n"
+                dev_map = _ACTIVE_STREAM_IDS.get((conv_key, self_acc_id))
+                still_registered = bool(dev_map and stream_uid in dev_map.get(self_dev_id, ()))
+                if dev_map and self_dev_id in dev_map:
+                    dev_map[self_dev_id].discard(stream_uid)
+                    if not dev_map[self_dev_id]:
+                        dev_map.pop(self_dev_id, None)
+                    if not dev_map:
+                        _ACTIVE_STREAM_IDS.pop((conv_key, self_acc_id), None)
+                if still_registered and not is_testing:
+                    grace_key = (conv_key, self_acc_id, self_dev_id)
+                    _DEVICE_PRESENCE_UNTIL[grace_key] = max(
+                        _DEVICE_PRESENCE_UNTIL.get(grace_key, 0.0),
+                        now + _PRESENCE_STREAM_GRACE_SECONDS,
+                    )
+                if not _is_account_online_locked(conv_key, self_acc_id, now):
+                    _bump_presence_locked(conv_key, self_acc_id)
 
     resp = Response(_gen(), mimetype="text/event-stream")
     resp.headers["Cache-Control"] = "no-store"
@@ -303,6 +468,35 @@ def current_conversation():
     )
 
 
+def _resolve_group_max_seq(
+    conv_id: uuid.UUID,
+    seq: int,
+    idempotency_key: str | None = None,
+) -> int:
+    """Normalize a fan-out server_seq to the max sequence sharing the same message key."""
+    if seq <= 0 and not idempotency_key:
+        return 0
+    key = idempotency_key
+    if not key and seq > 0:
+        key = db.session.scalar(
+            select(MessageEnvelope.idempotency_key)
+            .where(
+                MessageEnvelope.conversation_id == conv_id,
+                MessageEnvelope.server_seq == seq,
+            )
+            .limit(1)
+        )
+    if key:
+        group_max = db.session.scalar(
+            select(func.max(MessageEnvelope.server_seq)).where(
+                MessageEnvelope.conversation_id == conv_id,
+                MessageEnvelope.idempotency_key == key,
+            )
+        )
+        return max(seq, int(group_max or 0))
+    return seq
+
+
 @messages_bp.get("/v1/messages")
 @require_auth(require_trusted_device=True)
 def list_messages():
@@ -318,6 +512,7 @@ def list_messages():
     if member is None or member.status != "active":
         return uniform_404()
 
+    _mark_presence(conv.id, g.current_account.id, g.current_device.id)
     now = datetime.now(timezone.utc)
     rows = db.session.execute(
         select(MessageEnvelope, Device, Account)
@@ -350,12 +545,37 @@ def list_messages():
         }
         for env, _dev, acc in rows
     ]
+    if items:
+        caller_delivered = _resolve_group_max_seq(
+            conv.id,
+            int(items[-1]["server_seq"]),
+            items[-1]["idempotency_key"],
+        )
+        if caller_delivered > (member.last_delivered_seq or 0):
+            member.last_delivered_seq = caller_delivered
+            db.session.commit()
+            _signal_conv(
+                conv.id,
+                "receipt",
+                g.current_account.id,
+                delivered_seq=int(member.last_delivered_seq or 0),
+                read_seq=int(member.last_read_seq or 0),
+            )
+
+    partner_member = (
+        db.session.get(ConversationMember, (conv.id, partner.id))
+        if partner is not None
+        else None
+    )
     next_cursor = items[-1]["server_seq"] if items else cursor
     return jsonify(
         {
             "messages": items,
             "next_cursor": next_cursor,
             "partner_typing": _is_partner_typing(conv.id, partner),
+            "partner_online": _is_account_online(conv.id, partner.id) if partner else False,
+            "partner_delivered_seq": int(partner_member.last_delivered_seq or 0) if partner_member else 0,
+            "partner_read_seq": int(partner_member.last_read_seq or 0) if partner_member else 0,
         }
     )
 
@@ -476,6 +696,7 @@ def send_message():
             }
         )
     _set_typing(conv.id, g.current_account.id, False)
+    _mark_presence(conv.id, g.current_account.id, g.current_device.id)
     _signal_conv(conv.id, "message", g.current_account.id, False)
 
     for rec_dev_id in notify_devices:
@@ -493,14 +714,45 @@ def send_message():
 @require_auth(require_trusted_device=True)
 @limiter.limit("60 per minute")
 def send_receipt():
-    """Relay a content-free delivery/read receipt signal to the partner's devices."""
+    """Update content-free delivery/read watermark sequences and signal partner devices."""
     data = request.get_json(silent=True) or {}
     kind = data.get("kind")
     idempotency_key = (data.get("idempotency_key") or "").strip()
-    if kind not in ("delivered", "read") or not idempotency_key:
+    raw_seq = data.get("up_to_seq")
+    up_to_seq: int | None = None
+    if raw_seq is not None:
+        try:
+            up_to_seq = int(raw_seq)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid receipt payload."}), 400
+    if kind not in ("delivered", "read") or (not idempotency_key and (up_to_seq is None or up_to_seq <= 0)):
         return jsonify({"error": "Invalid receipt payload."}), 400
 
-    conv, partner = ensure_room_conversation(g.current_account)
+    conv, partner = _get_conv_and_partner_readonly(g.current_account)
+    member = db.session.get(ConversationMember, (conv.id, g.current_account.id))
+    if member is None or member.status != "active":
+        return uniform_404()
+
+    _mark_presence(conv.id, g.current_account.id, g.current_device.id)
+    if up_to_seq is not None and up_to_seq > 0:
+        effective_seq = _resolve_group_max_seq(conv.id, up_to_seq)
+        changed = False
+        if effective_seq > (member.last_delivered_seq or 0):
+            member.last_delivered_seq = effective_seq
+            changed = True
+        if kind == "read" and effective_seq > (member.last_read_seq or 0):
+            member.last_read_seq = effective_seq
+            changed = True
+        if changed:
+            db.session.commit()
+            _signal_conv(
+                conv.id,
+                "receipt",
+                g.current_account.id,
+                delivered_seq=int(member.last_delivered_seq or 0),
+                read_seq=int(member.last_read_seq or 0),
+            )
+
     if partner is None:
         return jsonify({"ok": True}), 200
 
@@ -514,10 +766,26 @@ def send_receipt():
                 "conversation_id": str(conv.id),
                 "idempotency_key": idempotency_key,
                 "kind": kind,
+                "up_to_seq": int(member.last_read_seq or member.last_delivered_seq or 0),
             },
             namespace="/v1/realtime",
             to=f"device:{dev.id}",
         )
+    return jsonify({"ok": True}), 200
+
+
+@messages_bp.post("/v1/presence")
+@require_auth(require_trusted_device=True)
+@limiter.limit("120 per minute")
+def set_presence_status():
+    """Update explicit online/offline presence (for instant Offline on tab close/lock)."""
+    data = request.get_json(silent=True) or {}
+    online = bool(data.get("online", True))
+    conv, _partner = _get_conv_and_partner_readonly(g.current_account)
+    if online:
+        _mark_presence(conv.id, g.current_account.id, g.current_device.id)
+    else:
+        _mark_device_offline(conv.id, g.current_account.id, g.current_device.id)
     return jsonify({"ok": True}), 200
 
 
@@ -567,6 +835,7 @@ def set_typing_status():
         return uniform_404()
 
     is_typing = bool(data.get("typing", True))
+    _mark_presence(conv_id, g.current_account.id, g.current_device.id)
     _set_typing(conv_id, g.current_account.id, is_typing)
     _signal_conv(conv_id, "typing", g.current_account.id, is_typing)
 

@@ -66,10 +66,17 @@ const attachNameEl = document.getElementById("attach-name");
 const attachSizeEl = document.getElementById("attach-size");
 const attachRemoveBtn = document.getElementById("attach-remove");
 const attachProgFill = document.getElementById("attach-prog-fill");
+const presenceEl = document.getElementById("chat-presence");
+const presenceTextEl = document.getElementById("chat-presence-text");
 
 let convState = null;
 let lastCursor = 0;
 let pollCount = 0;
+let partnerOnline = false;
+let partnerDeliveredSeq = 0;
+let partnerReadSeq = 0;
+let lastSentReadSeq = 0;
+let readReceiptInFlight = false;
 let vaultSyncTimer = null;
 let canSyncVaultBackup = false;
 let chatPrefs = { autoPreviewImages: true };
@@ -621,6 +628,105 @@ function formatTime(isoStr) {
   }
 }
 
+function updatePresenceUI(isOnline) {
+  partnerOnline = Boolean(isOnline);
+  if (presenceEl) {
+    presenceEl.classList.toggle("presence--online", partnerOnline);
+    presenceEl.classList.toggle("presence--offline", !partnerOnline);
+  }
+  if (presenceTextEl) {
+    presenceTextEl.textContent = partnerOnline ? "Online" : "Offline";
+  }
+}
+
+function getTickState(item) {
+  if (!item || item.pending || item.failed) return null;
+  const seq = Number(item.server_seq || 0);
+  if (seq > 0 && seq <= partnerReadSeq) {
+    return { cls: "tick--double tick--read", double: true, label: "Read" };
+  }
+  if (seq > 0 && seq <= partnerDeliveredSeq) {
+    return { cls: "tick--double", double: true, label: "Delivered" };
+  }
+  return { cls: "tick--single", double: false, label: "Sent (device offline)" };
+}
+
+function buildTickSvg(isDouble) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "ico tick__ico");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("viewBox", isDouble ? "0 0 22 20" : "0 0 20 20");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", isDouble ? "#i-checks" : "#i-check");
+  svg.appendChild(use);
+  return svg;
+}
+
+function applyTickToElement(tickEl, item) {
+  if (!tickEl) return;
+  const state = getTickState(item);
+  tickEl.textContent = "";
+  if (!state) {
+    tickEl.className = "msg__ticks is-hidden";
+    tickEl.removeAttribute("title");
+    tickEl.removeAttribute("aria-label");
+    return;
+  }
+  tickEl.className = `msg__ticks ${state.cls}`;
+  tickEl.title = state.label;
+  tickEl.setAttribute("aria-label", state.label);
+  tickEl.appendChild(buildTickSvg(state.double));
+}
+
+function refreshSentTicks() {
+  if (!threadEl) return;
+  for (const node of threadEl.querySelectorAll(".msg--me")) {
+    const key = node.dataset?.msgKey;
+    const item = key ? itemMap.get(key) : null;
+    const tickEl = node.querySelector(".msg__ticks");
+    if (tickEl && item) applyTickToElement(tickEl, item);
+  }
+}
+
+async function maybeSendReadReceipt() {
+  if (!convState || !lastCursor || lastCursor <= lastSentReadSeq || readReceiptInFlight) return;
+  if (document.hidden || !document.hasFocus()) return;
+  const targetSeq = lastCursor;
+  readReceiptInFlight = true;
+  try {
+    const resp = await fetch("/v1/receipts", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: convState.conversation_id,
+        kind: "read",
+        up_to_seq: targetSeq,
+      }),
+    });
+    syncRotatedCsrf(resp);
+    if (resp.ok) {
+      lastSentReadSeq = Math.max(lastSentReadSeq, targetSeq);
+    }
+  } catch (_err) {
+    // Retry on next focus/fetch.
+  } finally {
+    readReceiptInFlight = false;
+  }
+}
+
+function sendPresenceOffline() {
+  try {
+    fetch("/v1/presence", {
+      method: "POST",
+      keepalive: true,
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({ online: false }),
+    }).catch(() => null);
+  } catch (_err) {
+    // Ignore unload errors.
+  }
+}
+
 function renderMessage(item) {
   if (!threadEl || !item.idempotency_key) return;
   if (seenIds.has(item.idempotency_key) || deletedKeys.has(item.idempotency_key)) return;
@@ -876,6 +982,7 @@ function renderMessage(item) {
     let hideTimer = null;
     const reveal = () => {
       veil.classList.add("is-revealed");
+      maybeSendReadReceipt();
       if (hideTimer) clearTimeout(hideTimer);
       hideTimer = setTimeout(() => veil.classList.remove("is-revealed"), 8000);
     };
@@ -909,12 +1016,18 @@ function renderMessage(item) {
 
   const metaText = document.createElement("span");
   metaText.className = "msg__meta-text";
-  metaText.textContent = item.pending
-    ? "Sending..."
-    : `${formatTime(item.sent_at || item.server_received_at)} · ${
-        isMe ? "Sent" : "Delivered"
-      }`;
-  meta.append(selectLabel, metaText);
+  if (isMe) {
+    metaText.textContent = item.pending
+      ? "Sending..."
+      : formatTime(item.sent_at || item.server_received_at);
+    const tickEl = document.createElement("span");
+    tickEl.className = "msg__ticks";
+    applyTickToElement(tickEl, item);
+    meta.append(selectLabel, metaText, tickEl);
+  } else {
+    metaText.textContent = `${formatTime(item.sent_at || item.server_received_at)} · Delivered`;
+    meta.append(selectLabel, metaText);
+  }
 
   msg.addEventListener("click", () => {
     if (!selectMode) return;
@@ -996,12 +1109,19 @@ function renderMessage(item) {
   threadEl.scrollTop = threadEl.scrollHeight;
 }
 
-function updateMessageMetaStatus(targetKey, statusText) {
+function updateMessageMetaStatus(targetKey, statusText, isFailed = false) {
   if (!threadEl || !targetKey) return;
+  const item = itemMap.get(targetKey);
+  if (item) {
+    item.pending = false;
+    item.failed = Boolean(isFailed);
+  }
   for (const node of threadEl.children) {
     if (node.dataset && node.dataset.msgKey === targetKey) {
       const span = node.querySelector(".msg__meta-text");
       if (span) span.textContent = statusText;
+      const tickEl = node.querySelector(".msg__ticks");
+      if (tickEl && item) applyTickToElement(tickEl, item);
     }
   }
 }
@@ -1380,6 +1500,15 @@ async function fetchNewMessages() {
       await idbSet("prefs", cursorStorageKey(), lastCursor);
     }
     updateTypingBanner(Boolean(data.partner_typing));
+    updatePresenceUI(Boolean(data.partner_online));
+    const nextDeliv = Number(data.partner_delivered_seq || 0);
+    const nextRead = Number(data.partner_read_seq || 0);
+    if (nextDeliv > partnerDeliveredSeq || nextRead > partnerReadSeq) {
+      partnerDeliveredSeq = Math.max(partnerDeliveredSeq, nextDeliv);
+      partnerReadSeq = Math.max(partnerReadSeq, nextRead);
+      refreshSentTicks();
+    }
+    maybeSendReadReceipt();
     if (pollCount > 0 && pollCount % 8 === 0) {
       fetch("/v1/conversations/current")
         .then(async (cResp) => {
@@ -1438,10 +1567,15 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
   }
   const respJson = await resp.json().catch(() => ({}));
   if (payloadObj.type === "text" || payloadObj.type === "attachment") {
-    const serverTs = respJson.envelopes?.[0]?.server_received_at || new Date().toISOString();
+    const ownEnv =
+      (respJson.envelopes || []).find(
+        (e) => e && e.recipient_device_id === convState.self.device_id
+      ) || respJson.envelopes?.[0];
+    const serverTs = ownEnv?.server_received_at || new Date().toISOString();
+    const mySeq = Number(ownEnv?.server_seq || 0);
     const myItem = {
       conversation_id: convState.conversation_id,
-      server_seq: respJson.envelopes?.[0]?.server_seq || Date.now(),
+      server_seq: mySeq,
       server_received_at: serverTs,
       expires_at: null,
       idempotency_key: idempotencyKey,
@@ -1457,7 +1591,7 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
     renderMessage(myItem);
     updateMessageMetaStatus(
       idempotencyKey,
-      `${formatTime(myItem.sent_at || serverTs)} · Sent`
+      formatTime(myItem.sent_at || serverTs)
     );
     scheduleVaultBackupSync();
   }
@@ -1489,13 +1623,19 @@ async function initChat() {
   };
   document.addEventListener("pointerdown", unlockOnce, { once: true, passive: true });
   document.addEventListener("keydown", unlockOnce, { once: true, passive: true });
-  window.addEventListener("focus", resetUnreadTitle);
+  window.addEventListener("focus", () => {
+    resetUnreadTitle();
+    maybeSendReadReceipt();
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       resetUnreadTitle();
       fetchNewMessages();
+      maybeSendReadReceipt();
     }
   });
+  threadEl?.addEventListener("pointerdown", () => maybeSendReadReceipt(), { passive: true });
+  inputEl?.addEventListener("focus", () => maybeSendReadReceipt());
 
   const curResp = await fetch("/v1/conversations/current");
   syncRotatedCsrf(curResp);
@@ -1536,7 +1676,10 @@ async function initChat() {
   if ("EventSource" in window) {
     try {
       const es = new EventSource("/v1/stream");
-      window.addEventListener("pagehide", () => es.close());
+      window.addEventListener("pagehide", () => {
+        es.close();
+        sendPresenceOffline();
+      });
       es.addEventListener("open", () => {
         sseLive = true;
       });
@@ -1548,6 +1691,16 @@ async function initChat() {
           const payload = JSON.parse(ev.data || "{}");
           if (payload.type === "typing") {
             updateTypingBanner(Boolean(payload.typing));
+          } else if (payload.type === "presence") {
+            updatePresenceUI(Boolean(payload.online));
+          } else if (payload.type === "receipt") {
+            const dSeq = Number(payload.delivered_seq || 0);
+            const rSeq = Number(payload.read_seq || 0);
+            if (dSeq > partnerDeliveredSeq || rSeq > partnerReadSeq) {
+              partnerDeliveredSeq = Math.max(partnerDeliveredSeq, dSeq);
+              partnerReadSeq = Math.max(partnerReadSeq, rSeq);
+              refreshSentTicks();
+            }
           } else {
             fetchNewMessages();
           }
@@ -1558,6 +1711,8 @@ async function initChat() {
     } catch (_e) {
       sseLive = false;
     }
+  } else {
+    window.addEventListener("pagehide", sendPresenceOffline);
   }
 
   setInterval(() => {
@@ -1662,7 +1817,7 @@ if (formEl && inputEl) {
         tempKey
       );
     } catch (err) {
-      updateMessageMetaStatus(tempKey, "Failed to send");
+      updateMessageMetaStatus(tempKey, "Failed to send", true);
       if (!inputEl.value) inputEl.value = text;
       showBanner(err && err.message ? err.message : "Could not send message.", "warn");
     }

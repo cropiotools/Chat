@@ -57,6 +57,12 @@ class ConversationMember(db.Model):
         GUID(), ForeignKey("accounts.id"), primary_key=True
     )
     status: Mapped[str] = mapped_column(Text, nullable=False, default="active")
+    last_delivered_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0
+    )
+    last_read_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0
+    )
 
     __table_args__ = (
         CheckConstraint(

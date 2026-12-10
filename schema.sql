@@ -85,9 +85,11 @@ CREATE TABLE conversations (
   created_at               timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE conversation_members (
-  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  account_id      uuid NOT NULL REFERENCES accounts(id),
-  status          text NOT NULL DEFAULT 'active' CHECK (status IN ('active','removed')),
+  conversation_id    uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  account_id         uuid NOT NULL REFERENCES accounts(id),
+  status             text NOT NULL DEFAULT 'active' CHECK (status IN ('active','removed')),
+  last_delivered_seq bigint NOT NULL DEFAULT 0,
+  last_read_seq      bigint NOT NULL DEFAULT 0,
   PRIMARY KEY (conversation_id, account_id)
 );
 
