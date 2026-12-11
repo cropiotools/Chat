@@ -260,7 +260,7 @@ def _signal_conv(
 
 
 @messages_bp.get("/v1/stream")
-@require_auth(require_trusted_device=True)
+@require_auth(require_trusted_device=True, touch_idle=False)
 def stream_events():
     """Real-time content-free SSE wakeup stream for messages, typing, receipts, and presence."""
     conv, _partner = _get_conv_and_partner_readonly(g.current_account)
@@ -498,7 +498,7 @@ def _resolve_group_max_seq(
 
 
 @messages_bp.get("/v1/messages")
-@require_auth(require_trusted_device=True)
+@require_auth(require_trusted_device=True, touch_idle=False)
 def list_messages():
     """Fetch encrypted envelopes addressed to the caller's trusted device."""
     try:
@@ -711,7 +711,7 @@ def send_message():
 
 
 @messages_bp.post("/v1/receipts")
-@require_auth(require_trusted_device=True)
+@require_auth(require_trusted_device=True, touch_idle=False)
 @limiter.limit("60 per minute")
 def send_receipt():
     """Update content-free delivery/read watermark sequences and signal partner devices."""
@@ -775,7 +775,7 @@ def send_receipt():
 
 
 @messages_bp.post("/v1/presence")
-@require_auth(require_trusted_device=True)
+@require_auth(require_trusted_device=True, touch_idle=False)
 @limiter.limit("120 per minute")
 def set_presence_status():
     """Update explicit online/offline presence (for instant Offline on tab close/lock)."""

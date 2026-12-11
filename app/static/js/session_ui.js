@@ -215,6 +215,9 @@ async function initSessionUI() {
   window.addEventListener("pageshow", (ev) => {
     if (ev.persisted) refreshSessionTimer();
   });
+  window.addEventListener("duet:session-activity", () => {
+    refreshSessionTimer();
+  });
 
   await refreshSessionTimer();
   updateCountdownDisplay();

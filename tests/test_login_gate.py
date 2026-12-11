@@ -428,11 +428,14 @@ def test_session_idle_and_absolute_expiry_and_rotation_l06(app):
     )
     assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
 
-    # Rotation after 15 minutes of session age + grace window keeps /chat and /lock alive on refresh.
+    # Passive /v1/auth/session poll does NOT reset idle_expires_at (countdown keeps ticking down).
     sess = db.session.query(Session).filter(Session.revoked_at.is_(None)).one()
     old_hash = sess.id_hash
     old_cookie = client.get_cookie("__Host-sid")
     old_raw_sid = old_cookie.value if old_cookie else None
+    stale_idle = datetime.now(timezone.utc) + timedelta(minutes=12)
+    sess.idle_expires_at = stale_idle
+    sess.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=2)
     sess.created_at = datetime.now(timezone.utc) - timedelta(minutes=16)
     db.session.commit()
 
@@ -441,6 +444,8 @@ def test_session_idle_and_absolute_expiry_and_rotation_l06(app):
     assert "__Host-sid=" in rot_r.headers.get("Set-Cookie", "")
     new_sess = db.session.query(Session).filter(Session.revoked_at.is_(None)).one()
     assert new_sess.id_hash != old_hash
+    # Idle deadline preserved on passive poll/rotation (< 15 min remaining, not reset to 30:00).
+    assert abs((new_sess.idle_expires_at.astimezone(timezone.utc) - stale_idle).total_seconds()) < 2
     new_cookie = client.get_cookie("__Host-sid")
     new_raw_sid = new_cookie.value if new_cookie else None
 
@@ -449,6 +454,13 @@ def test_session_idle_and_absolute_expiry_and_rotation_l06(app):
         assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
         assert client.get("/lock", base_url="https://localhost:5000").status_code == 200
         client.set_cookie("__Host-sid", new_raw_sid, domain="localhost")
+
+    # Active navigation /chat (>30s throttle) extends idle_expires_at back to ~30 min.
+    new_sess.last_seen_at = datetime.now(timezone.utc) - timedelta(seconds=45)
+    db.session.commit()
+    assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
+    db.session.refresh(new_sess)
+    assert (new_sess.idle_expires_at.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds() > 25 * 60
 
     # Idle expiry (30 min) ends session.
     new_sess.idle_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)

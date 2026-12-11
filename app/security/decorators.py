@@ -30,6 +30,7 @@ def require_auth(
     require_trusted_device: bool = True,
     require_csrf: bool = True,
     require_step_up: bool = False,
+    touch_idle: bool = True,
 ) -> Callable:
     """Enforce entry gate, server session, approved account, device trust, CSRF, and step-up."""
 
@@ -41,7 +42,7 @@ def require_auth(
 
             cookie_name = current_app.config.get("SESSION_COOKIE_NAME", "__Host-sid")
             raw_sid = request.cookies.get(cookie_name)
-            sess, needs_rotation = load_active_session(raw_sid)
+            sess, needs_rotation = load_active_session(raw_sid, touch_idle=touch_idle)
             if sess is None:
                 return uniform_404()
 
@@ -68,7 +69,9 @@ def require_auth(
             new_raw_sid = None
             new_raw_csrf = None
             if needs_rotation:
-                new_raw_sid, new_raw_csrf, sess = rotate_server_session(sess)
+                new_raw_sid, new_raw_csrf, sess = rotate_server_session(
+                    sess, touch_idle=touch_idle
+                )
 
             if db.session.dirty or db.session.new or db.session.deleted:
                 db.session.commit()

@@ -98,7 +98,9 @@ def create_server_session(
     return raw_sid, raw_csrf, sess
 
 
-def load_active_session(raw_sid: str | None) -> tuple[Session | None, bool]:
+def load_active_session(
+    raw_sid: str | None, *, touch_idle: bool = True
+) -> tuple[Session | None, bool]:
     """Load an active, unexpired session by raw cookie token.
 
     Returns (session, needs_rotation). Checks rotated_from within the grace window.
@@ -140,8 +142,11 @@ def load_active_session(raw_sid: str | None) -> tuple[Session | None, bool]:
         (now - _as_utc(sess.created_at)) >= timedelta(minutes=rotate_mins)
     )
 
-    # Throttle DB writes on high-frequency GET polls to at most once every 30s.
-    if needs_rotation or (now - _as_utc(sess.last_seen_at)) >= timedelta(seconds=30):
+    # Throttle DB writes on active user requests; background polls pass touch_idle=False so
+    # an unattended tab counts down to idle expiry instead of resetting to 30:00 every minute.
+    if touch_idle and (
+        needs_rotation or (now - _as_utc(sess.last_seen_at)) >= timedelta(seconds=30)
+    ):
         sess.last_seen_at = now
         sess.idle_expires_at = min(
             _as_utc(sess.absolute_expires_at), now + timedelta(minutes=idle_mins)
@@ -149,7 +154,9 @@ def load_active_session(raw_sid: str | None) -> tuple[Session | None, bool]:
     return sess, needs_rotation
 
 
-def rotate_server_session(old_sess: Session) -> tuple[str, str, Session]:
+def rotate_server_session(
+    old_sess: Session, *, touch_idle: bool = True
+) -> tuple[str, str, Session]:
     """Issue a new session ID and CSRF secret, retiring the old session row."""
     now = utcnow()
     idle_mins = int(current_app.config.get("SESSION_IDLE_MINUTES", 30))
@@ -159,6 +166,11 @@ def rotate_server_session(old_sess: Session) -> tuple[str, str, Session]:
     raw_sid = secrets.token_urlsafe(32)
     id_hash = hash_secret(raw_sid)
     raw_csrf = derive_session_csrf_token(id_hash)
+    next_idle = (
+        min(_as_utc(old_sess.absolute_expires_at), now + timedelta(minutes=idle_mins))
+        if touch_idle
+        else _as_utc(old_sess.idle_expires_at)
+    )
     new_sess = Session(
         id_hash=id_hash,
         account_id=old_sess.account_id,
@@ -166,9 +178,7 @@ def rotate_server_session(old_sess: Session) -> tuple[str, str, Session]:
         csrf_secret_hash=hash_secret(raw_csrf),
         created_at=now,
         last_seen_at=now,
-        idle_expires_at=min(
-            _as_utc(old_sess.absolute_expires_at), now + timedelta(minutes=idle_mins)
-        ),
+        idle_expires_at=next_idle,
         absolute_expires_at=_as_utc(old_sess.absolute_expires_at),
         rotated_from=old_sess.id_hash,
         user_agent_hash=_ua_hash(),

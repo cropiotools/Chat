@@ -553,7 +553,7 @@ def logout():
 
 
 @auth_bp.get("/v1/auth/session")
-@require_auth(require_trusted_device=False)
+@require_auth(require_trusted_device=False, touch_idle=False)
 def session_status():
     sess = g.current_session
     acc = g.current_account

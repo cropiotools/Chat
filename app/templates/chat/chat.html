@@ -49,6 +49,19 @@
     </div>
   </div>
   <div id="chat-banner"></div>
+  <div id="pinned-bar" class="pinbar is-hidden" role="region" aria-label="Pinned messages">
+    <button id="pinbar-jump" class="pinbar__body" type="button">
+      <svg class="icon pinbar__ico" aria-hidden="true"><use href="#i-pin"/></svg>
+      <span class="pinbar__content">
+        <span id="pinbar-title" class="pinbar__title">Pinned</span>
+        <span id="pinbar-snippet" class="pinbar__snippet"></span>
+      </span>
+    </button>
+    <div class="pinbar__actions">
+      <button id="pinbar-next" class="btn btn--quiet fs-12 is-hidden" type="button">Next</button>
+      <button id="pinbar-unpin" class="btn btn--quiet fs-12" type="button">Unpin</button>
+    </div>
+  </div>
 
   <div id="chat-thread" class="thread" aria-label="Encrypted messages">
     <div id="chat-empty" class="empty">
@@ -111,6 +124,30 @@
         <button id="clear-all-btn" class="btn btn--danger btn--block" type="button">
           Clear all chat &amp; media
         </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="msg-action-modal" class="lightbox is-hidden" role="dialog" aria-modal="true" aria-labelledby="msg-action-title">
+    <div class="lightbox__backdrop" data-close-msg-action="1"></div>
+    <div class="lightbox__panel actionmodal__panel">
+      <div class="lightbox__bar">
+        <h2 id="msg-action-title" class="fs-15">React or pin</h2>
+        <button id="msg-action-close" class="btn btn--quiet fs-12" type="button">Close</button>
+      </div>
+      <div id="action-emoji-row" class="emoji-row" role="group" aria-label="Emoji reactions"></div>
+      <p id="action-msg-preview" class="actionmodal__preview muted fs-13"></p>
+      <div class="stack stack--tight">
+        <button id="action-reply-btn" class="btn btn--outline btn--block" type="button">Reply to message</button>
+        <div id="action-pin-group" class="pin-dur-group">
+          <span class="pin-dur-group__label fs-12 muted">Pin message for</span>
+          <div class="pin-dur-group__btns">
+            <button id="pin-24h-btn" class="btn btn--outline fs-13" type="button" data-pin-dur="24h">24 hours</button>
+            <button id="pin-7d-btn" class="btn btn--outline fs-13" type="button" data-pin-dur="7d">7 days</button>
+            <button id="pin-always-btn" class="btn btn--outline fs-13" type="button" data-pin-dur="always">Always</button>
+          </div>
+        </div>
+        <button id="action-unpin-btn" class="btn btn--outline btn--block is-hidden" type="button">Unpin message</button>
       </div>
     </div>
   </div>

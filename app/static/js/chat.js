@@ -68,6 +68,23 @@ const attachRemoveBtn = document.getElementById("attach-remove");
 const attachProgFill = document.getElementById("attach-prog-fill");
 const presenceEl = document.getElementById("chat-presence");
 const presenceTextEl = document.getElementById("chat-presence-text");
+const pinnedBarEl = document.getElementById("pinned-bar");
+const pinbarJumpBtn = document.getElementById("pinbar-jump");
+const pinbarTitleEl = document.getElementById("pinbar-title");
+const pinbarSnippetEl = document.getElementById("pinbar-snippet");
+const pinbarNextBtn = document.getElementById("pinbar-next");
+const pinbarUnpinBtn = document.getElementById("pinbar-unpin");
+const msgActionModalEl = document.getElementById("msg-action-modal");
+const msgActionCloseBtn = document.getElementById("msg-action-close");
+const actionEmojiRowEl = document.getElementById("action-emoji-row");
+const actionMsgPreviewEl = document.getElementById("action-msg-preview");
+const actionReplyBtn = document.getElementById("action-reply-btn");
+const actionPinGroupEl = document.getElementById("action-pin-group");
+const actionUnpinBtn = document.getElementById("action-unpin-btn");
+
+const REACTION_EMOJIS = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
+const PIN_DURATION_MS = { "24h": 24 * 3600 * 1000, "7d": 7 * 86400 * 1000, always: null };
+const LONG_PRESS_MS = 1000;
 
 let convState = null;
 let lastCursor = 0;
@@ -90,6 +107,9 @@ let unreadCount = 0;
 let audioCtx = null;
 let swRegistration = null;
 let activeReplyTo = null;
+let activeActionKey = null;
+let pinnedCycleIndex = 0;
+let suppressClickUntil = 0;
 const seenIds = new Set();
 const itemMap = new Map();
 const selectedKeys = new Set();
@@ -557,6 +577,7 @@ async function removeMessageLocally(targetKey, existingItem = null) {
   }
   updateEmptyState();
   updateSelectUI();
+  refreshPinnedBar();
   scheduleVaultBackupSync();
 }
 
@@ -625,6 +646,276 @@ function formatTime(isoStr) {
     return new Date(isoStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   } catch (_e) {
     return "";
+  }
+}
+
+function getMsgNode(targetKey) {
+  if (!threadEl || !targetKey) return null;
+  for (const node of threadEl.children) {
+    if (node.dataset && node.dataset.msgKey === targetKey) return node;
+  }
+  return null;
+}
+
+function messagePreviewText(item) {
+  if (!item) return "Message";
+  if (item.attachment) return `Attachment: ${item.attachment.name || "Encrypted file"}`;
+  return String(item.text || "").trim().slice(0, 120) || "Message";
+}
+
+function normalizePinState(item) {
+  if (!item || !item.pinned) return null;
+  const until = item.pinned.pin_until;
+  if (until) {
+    const expMs = new Date(until).getTime();
+    if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+      item.pinned = null;
+      return null;
+    }
+  }
+  return item.pinned;
+}
+
+function pinDurationText(dur) {
+  if (dur === "24h") return "24 hours";
+  if (dur === "7d") return "7 days";
+  return "Always";
+}
+
+function applyPinBadgeForNode(node, item) {
+  if (!node) return;
+  const badge = node.querySelector(".msg__pin-badge");
+  if (!badge) return;
+  const pin = normalizePinState(item);
+  if (!pin) {
+    badge.classList.add("is-hidden");
+    return;
+  }
+  badge.classList.remove("is-hidden");
+  const txt = badge.querySelector(".msg__pin-text");
+  if (txt) txt.textContent = pinDurationText(pin.duration_label);
+}
+
+function renderReactionsForNode(node, item) {
+  if (!node) return;
+  const box = node.querySelector(".msg__reactions");
+  if (!box) return;
+  box.textContent = "";
+  const reactions = item && item.reactions && typeof item.reactions === "object" ? item.reactions : {};
+  const counts = new Map();
+  const selfId = convState?.self?.id || "";
+  const myEmoji = selfId ? reactions[selfId] || "" : "";
+  for (const emoji of Object.values(reactions)) {
+    if (!emoji) continue;
+    counts.set(emoji, (counts.get(emoji) || 0) + 1);
+  }
+  if (counts.size === 0) {
+    box.classList.add("is-hidden");
+    return;
+  }
+  box.classList.remove("is-hidden");
+  for (const [emoji, count] of counts.entries()) {
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = `reaction-pill${myEmoji === emoji ? " reaction-pill--mine" : ""}`;
+    pill.textContent = count > 1 ? `${emoji} ${count}` : emoji;
+    pill.setAttribute("aria-label", `React ${emoji}`);
+    pill.addEventListener("click", (e) => {
+      if (selectMode) return;
+      e.stopPropagation();
+      toggleReaction(itemMap.get(item.idempotency_key) || item, emoji);
+    });
+    box.appendChild(pill);
+  }
+}
+
+function getActivePinnedItems() {
+  const active = [];
+  for (const item of itemMap.values()) {
+    if (!item || deletedKeys.has(item.idempotency_key)) continue;
+    const pin = normalizePinState(item);
+    if (pin) active.push(item);
+  }
+  active.sort(
+    (a, b) =>
+      new Date(b.pinned?.pinned_at || 0).getTime() - new Date(a.pinned?.pinned_at || 0).getTime()
+  );
+  return active;
+}
+
+function refreshPinnedBar() {
+  if (!pinnedBarEl) return;
+  const active = getActivePinnedItems();
+  if (active.length === 0) {
+    pinnedBarEl.classList.add("is-hidden");
+    pinnedCycleIndex = 0;
+    return;
+  }
+  if (pinnedCycleIndex >= active.length) pinnedCycleIndex = 0;
+  const current = active[pinnedCycleIndex];
+  const pin = current.pinned;
+  pinnedBarEl.classList.remove("is-hidden");
+  if (pinbarTitleEl) {
+    const countNote = active.length > 1 ? ` (${pinnedCycleIndex + 1}/${active.length})` : "";
+    pinbarTitleEl.textContent = `Pinned · ${pinDurationText(pin.duration_label)}${countNote}`;
+  }
+  if (pinbarSnippetEl) {
+    const isSelf = Boolean(convState && current.sender_account_id === convState.self.id);
+    const who = resolveDisplayName(isSelf, current.sender_display_name, chatPrefs);
+    pinbarSnippetEl.textContent = `${who}: ${messagePreviewText(current)}`;
+  }
+  if (pinbarNextBtn) {
+    pinbarNextBtn.classList.toggle("is-hidden", active.length <= 1);
+  }
+}
+
+function applyReactionUpdate({ targetKey, accountId, emoji, action, updatedAt }) {
+  const target = itemMap.get(targetKey);
+  if (!target || !accountId) return false;
+  const inMs = new Date(updatedAt || 0).getTime() || Date.now();
+  target.reaction_ts = target.reaction_ts && typeof target.reaction_ts === "object" ? target.reaction_ts : {};
+  if ((target.reaction_ts[accountId] || 0) > inMs) return false;
+  target.reaction_ts[accountId] = inMs;
+  target.reactions = target.reactions && typeof target.reactions === "object" ? target.reactions : {};
+  if (action === "remove" || !emoji) {
+    delete target.reactions[accountId];
+  } else {
+    target.reactions[accountId] = String(emoji);
+  }
+  const node = getMsgNode(targetKey);
+  if (node) renderReactionsForNode(node, target);
+  saveEncryptedHistoryItem(target).catch(() => null);
+  return true;
+}
+
+function applyPinUpdate({ targetKey, pinned, updatedAt }) {
+  const target = itemMap.get(targetKey);
+  if (!target) return false;
+  const inMs = new Date(updatedAt || 0).getTime() || Date.now();
+  if ((target.pin_ts || 0) > inMs) return false;
+  target.pin_ts = inMs;
+  target.pinned = pinned || null;
+  normalizePinState(target);
+  const node = getMsgNode(targetKey);
+  if (node) applyPinBadgeForNode(node, target);
+  saveEncryptedHistoryItem(target).catch(() => null);
+  refreshPinnedBar();
+  return true;
+}
+
+function closeMessageActionSheet() {
+  activeActionKey = null;
+  if (msgActionModalEl) msgActionModalEl.classList.add("is-hidden");
+}
+
+function openMessageActionSheet(item) {
+  if (!msgActionModalEl || !item || !item.idempotency_key || item.pending || selectMode) return;
+  const liveItem = itemMap.get(item.idempotency_key) || item;
+  activeActionKey = liveItem.idempotency_key;
+  if (actionMsgPreviewEl) {
+    actionMsgPreviewEl.textContent = messagePreviewText(liveItem);
+  }
+  if (actionEmojiRowEl) {
+    actionEmojiRowEl.textContent = "";
+    const selfId = convState?.self?.id || "";
+    const myEmoji = liveItem.reactions?.[selfId] || "";
+    for (const emoji of REACTION_EMOJIS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `emoji-btn${myEmoji === emoji ? " is-active" : ""}`;
+      btn.textContent = emoji;
+      btn.setAttribute("aria-label", `React with ${emoji}`);
+      btn.addEventListener("click", () => {
+        const chosen = itemMap.get(activeActionKey) || liveItem;
+        closeMessageActionSheet();
+        toggleReaction(chosen, emoji);
+      });
+      actionEmojiRowEl.appendChild(btn);
+    }
+  }
+  const isPinned = Boolean(normalizePinState(liveItem));
+  if (actionPinGroupEl) actionPinGroupEl.classList.toggle("is-hidden", isPinned);
+  if (actionUnpinBtn) actionUnpinBtn.classList.toggle("is-hidden", !isPinned);
+  msgActionModalEl.classList.remove("is-hidden");
+}
+
+async function toggleReaction(item, emoji) {
+  if (!convState || !item || !item.idempotency_key || item.pending) return;
+  const selfId = convState.self.id;
+  const existing = item.reactions?.[selfId] || "";
+  const action = existing === emoji ? "remove" : "set";
+  const updatedAt = new Date().toISOString();
+  applyReactionUpdate({
+    targetKey: item.idempotency_key,
+    accountId: selfId,
+    emoji,
+    action,
+    updatedAt,
+  });
+  scheduleVaultBackupSync();
+  try {
+    await sendEncryptedPayload({
+      v: 1,
+      type: "reaction",
+      target_key: item.idempotency_key,
+      emoji,
+      action,
+      updated_at: updatedAt,
+    });
+  } catch (_err) {
+    // Local update stays intact; next sync reconciles.
+  }
+}
+
+async function sendPinAction(item, durKey) {
+  if (!convState || !item || !item.idempotency_key || item.pending) return;
+  const nowIso = new Date().toISOString();
+  const durMs = Object.prototype.hasOwnProperty.call(PIN_DURATION_MS, durKey)
+    ? PIN_DURATION_MS[durKey]
+    : null;
+  const pinned = {
+    pinned_by: convState.self.id,
+    pinned_at: nowIso,
+    duration_label: durKey,
+    pin_until: durMs ? new Date(Date.now() + durMs).toISOString() : null,
+  };
+  applyPinUpdate({
+    targetKey: item.idempotency_key,
+    pinned,
+    updatedAt: nowIso,
+  });
+  scheduleVaultBackupSync();
+  try {
+    await sendEncryptedPayload({
+      v: 1,
+      type: "pin",
+      target_key: item.idempotency_key,
+      pinned,
+      updated_at: nowIso,
+    });
+  } catch (_err) {
+    // Non-fatal; local pin preserved.
+  }
+}
+
+async function sendUnpinAction(item) {
+  if (!convState || !item || !item.idempotency_key) return;
+  const nowIso = new Date().toISOString();
+  applyPinUpdate({
+    targetKey: item.idempotency_key,
+    pinned: null,
+    updatedAt: nowIso,
+  });
+  scheduleVaultBackupSync();
+  try {
+    await sendEncryptedPayload({
+      v: 1,
+      type: "unpin",
+      target_key: item.idempotency_key,
+      updated_at: nowIso,
+    });
+  } catch (_err) {
+    // Non-fatal; local unpin preserved.
   }
 }
 
@@ -987,7 +1278,7 @@ function renderMessage(item) {
       hideTimer = setTimeout(() => veil.classList.remove("is-revealed"), 8000);
     };
     veil.addEventListener("click", (e) => {
-      if (selectMode) return;
+      if (selectMode || Date.now() < suppressClickUntil) return;
       e.stopPropagation();
       reveal();
     });
@@ -1016,6 +1307,18 @@ function renderMessage(item) {
 
   const metaText = document.createElement("span");
   metaText.className = "msg__meta-text";
+  const pinBadge = document.createElement("span");
+  pinBadge.className = "msg__pin-badge is-hidden";
+  const pinSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  pinSvg.setAttribute("class", "icon");
+  pinSvg.setAttribute("aria-hidden", "true");
+  const pinUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  pinUse.setAttribute("href", "#i-pin");
+  pinSvg.appendChild(pinUse);
+  const pinTxt = document.createElement("span");
+  pinTxt.className = "msg__pin-text";
+  pinBadge.append(pinSvg, pinTxt);
+
   if (isMe) {
     metaText.textContent = item.pending
       ? "Sending..."
@@ -1023,15 +1326,65 @@ function renderMessage(item) {
     const tickEl = document.createElement("span");
     tickEl.className = "msg__ticks";
     applyTickToElement(tickEl, item);
-    meta.append(selectLabel, metaText, tickEl);
+    meta.append(selectLabel, metaText, tickEl, pinBadge);
   } else {
     metaText.textContent = `${formatTime(item.sent_at || item.server_received_at)} · Delivered`;
-    meta.append(selectLabel, metaText);
+    meta.append(selectLabel, metaText, pinBadge);
   }
+  applyPinBadgeForNode(msg, item);
+
+  const reactionsEl = document.createElement("div");
+  reactionsEl.className = "msg__reactions is-hidden";
 
   msg.addEventListener("click", () => {
-    if (!selectMode) return;
+    if (!selectMode || Date.now() < suppressClickUntil) return;
     setMessageSelected(msg, item.idempotency_key, !selectedKeys.has(item.idempotency_key));
+  });
+
+  // Hold 1s (pointerdown 1000ms) or right-click to open Emoji Reactions + Pin/Unpin menu.
+  let holdCueTimer = null;
+  let holdActionTimer = null;
+  let holdStartX = 0;
+  let holdStartY = 0;
+  const clearHoldTimers = () => {
+    if (holdCueTimer) clearTimeout(holdCueTimer);
+    if (holdActionTimer) clearTimeout(holdActionTimer);
+    holdCueTimer = null;
+    holdActionTimer = null;
+    msg.classList.remove("is-holding");
+  };
+  msg.addEventListener("pointerdown", (e) => {
+    if (selectMode || e.button > 0) return;
+    if (e.target && e.target.closest("button, a, input, label, video, iframe")) return;
+    clearHoldTimers();
+    holdStartX = e.clientX;
+    holdStartY = e.clientY;
+    holdCueTimer = setTimeout(() => msg.classList.add("is-holding"), 220);
+    holdActionTimer = setTimeout(() => {
+      clearHoldTimers();
+      suppressClickUntil = Date.now() + 600;
+      if (navigator.vibrate) navigator.vibrate(18);
+      openMessageActionSheet(itemMap.get(item.idempotency_key) || item);
+    }, LONG_PRESS_MS);
+  });
+  msg.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!holdActionTimer) return;
+      const dx = e.clientX - holdStartX;
+      const dy = e.clientY - holdStartY;
+      if (dx * dx + dy * dy > 100) clearHoldTimers();
+    },
+    { passive: true }
+  );
+  msg.addEventListener("pointerup", clearHoldTimers);
+  msg.addEventListener("pointercancel", clearHoldTimers);
+  msg.addEventListener("contextmenu", (e) => {
+    if (selectMode) return;
+    if (e.target && e.target.closest("button, a, input, label")) return;
+    e.preventDefault();
+    clearHoldTimers();
+    openMessageActionSheet(itemMap.get(item.idempotency_key) || item);
   });
 
   // Laptop / desktop: double-click a message bubble to reply (tag).
@@ -1092,7 +1445,8 @@ function renderMessage(item) {
   msg.addEventListener("touchend", finishSwipe, { passive: true });
   msg.addEventListener("touchcancel", finishSwipe, { passive: true });
 
-  msg.append(sender, bubble, meta);
+  msg.append(sender, bubble, reactionsEl, meta);
+  renderReactionsForNode(msg, item);
   // Insert in timestamp order so synced history interleaves cleanly.
   const myTs = Number(msg.dataset.ts || 0);
   const afterNode = Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)")).find(
@@ -1106,6 +1460,7 @@ function renderMessage(item) {
     threadEl.appendChild(msg);
   }
   updateEmptyState();
+  refreshPinnedBar();
   threadEl.scrollTop = threadEl.scrollHeight;
 }
 
@@ -1306,6 +1661,7 @@ async function clearChatScope(scope) {
         }
       }
       updateEmptyState();
+      refreshPinnedBar();
     } else {
       const cutoffMs = Date.now() - (scope === "last_1d" ? 1 : 2) * 86400 * 1000;
       const allHist = await loadEncryptedHistory(convState.conversation_id);
@@ -1467,6 +1823,32 @@ async function fetchNewMessages() {
           }
           continue;
         }
+        if (plain.type === "reaction" && plain.target_key) {
+          if (
+            applyReactionUpdate({
+              targetKey: plain.target_key,
+              accountId: env.sender_account_id,
+              emoji: plain.emoji,
+              action: plain.action,
+              updatedAt: plain.updated_at || env.server_received_at,
+            })
+          ) {
+            scheduleVaultBackupSync();
+          }
+          continue;
+        }
+        if ((plain.type === "pin" || plain.type === "unpin") && plain.target_key) {
+          if (
+            applyPinUpdate({
+              targetKey: plain.target_key,
+              pinned: plain.type === "pin" ? plain.pinned : null,
+              updatedAt: plain.updated_at || env.server_received_at,
+            })
+          ) {
+            scheduleVaultBackupSync();
+          }
+          continue;
+        }
         if (deletedKeys.has(env.idempotency_key)) continue;
         const alreadySeen = seenIds.has(env.idempotency_key);
         const item = {
@@ -1595,6 +1977,7 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
     );
     scheduleVaultBackupSync();
   }
+  window.dispatchEvent(new Event("duet:session-activity"));
 }
 
 async function initChat() {
@@ -1717,6 +2100,7 @@ async function initChat() {
 
   setInterval(() => {
     pollCount += 1;
+    if (pollCount % 30 === 0) refreshPinnedBar();
     if (document.hidden && pollCount % 4 !== 0) return;
     if (sseLive && pollCount % 4 !== 0) return;
     fetchNewMessages();
@@ -1855,9 +2239,55 @@ clearModal?.addEventListener("click", (e) => {
 clear2dBtn?.addEventListener("click", () => clearChatScope("last_2d"));
 clear1dBtn?.addEventListener("click", () => clearChatScope("last_1d"));
 clearAllBtn?.addEventListener("click", () => clearChatScope("all"));
+pinbarJumpBtn?.addEventListener("click", () => {
+  const active = getActivePinnedItems();
+  if (!active.length) return;
+  const current = active[pinnedCycleIndex % active.length];
+  jumpToMessage(current.idempotency_key);
+});
+pinbarNextBtn?.addEventListener("click", () => {
+  const active = getActivePinnedItems();
+  if (active.length <= 1) return;
+  pinnedCycleIndex = (pinnedCycleIndex + 1) % active.length;
+  refreshPinnedBar();
+  jumpToMessage(active[pinnedCycleIndex].idempotency_key);
+});
+pinbarUnpinBtn?.addEventListener("click", () => {
+  const active = getActivePinnedItems();
+  if (!active.length) return;
+  const current = active[pinnedCycleIndex % active.length];
+  sendUnpinAction(current);
+});
+msgActionCloseBtn?.addEventListener("click", closeMessageActionSheet);
+msgActionModalEl?.addEventListener("click", (e) => {
+  if (e.target && e.target.dataset && e.target.dataset.closeMsgAction === "1") {
+    closeMessageActionSheet();
+  }
+});
+actionReplyBtn?.addEventListener("click", () => {
+  const target = activeActionKey ? itemMap.get(activeActionKey) : null;
+  closeMessageActionSheet();
+  if (target) selectMessageForReply(target);
+});
+actionPinGroupEl?.addEventListener("click", (e) => {
+  const btn = e.target && e.target.closest("[data-pin-dur]");
+  if (!btn) return;
+  const target = activeActionKey ? itemMap.get(activeActionKey) : null;
+  const dur = btn.dataset.pinDur || "24h";
+  closeMessageActionSheet();
+  if (target) sendPinAction(target, dur);
+});
+actionUnpinBtn?.addEventListener("click", () => {
+  const target = activeActionKey ? itemMap.get(activeActionKey) : null;
+  closeMessageActionSheet();
+  if (target) sendUnpinAction(target);
+});
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && lightboxEl && !lightboxEl.classList.contains("is-hidden")) {
-    closeLightbox();
+  if (e.key === "Escape") {
+    if (lightboxEl && !lightboxEl.classList.contains("is-hidden")) closeLightbox();
+    if (msgActionModalEl && !msgActionModalEl.classList.contains("is-hidden")) {
+      closeMessageActionSheet();
+    }
   }
 });
 lightboxDlBtn?.addEventListener("click", async () => {
