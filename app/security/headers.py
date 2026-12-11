@@ -12,6 +12,7 @@ STRICT_CSP = (
     "media-src 'self' blob:; "
     "frame-src 'self' blob:; "
     "connect-src 'self' wss:; "
+    "manifest-src 'self'; "
     "worker-src 'self'; "
     "font-src 'none'; "
     "object-src 'none'; "

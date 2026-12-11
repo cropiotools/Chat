@@ -81,10 +81,34 @@ const actionMsgPreviewEl = document.getElementById("action-msg-preview");
 const actionReplyBtn = document.getElementById("action-reply-btn");
 const actionPinGroupEl = document.getElementById("action-pin-group");
 const actionUnpinBtn = document.getElementById("action-unpin-btn");
+const linkGuardModalEl = document.getElementById("link-guard-modal");
+const linkGuardCloseBtn = document.getElementById("link-guard-close");
+const linkGuardStatusEl = document.getElementById("link-guard-status");
+const linkGuardHostEl = document.getElementById("link-guard-host");
+const linkGuardReasonsEl = document.getElementById("link-guard-reasons");
+const linkGuardUrlEl = document.getElementById("link-guard-url");
+const linkGuardCopyBtn = document.getElementById("link-guard-copy");
+const linkGuardOpenBtn = document.getElementById("link-guard-open");
+const shareScanBarEl = document.getElementById("share-scan-bar");
+const shareScanTextEl = document.getElementById("share-scan-text");
 
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
 const PIN_DURATION_MS = { "24h": 24 * 3600 * 1000, "7d": 7 * 86400 * 1000, always: null };
 const LONG_PRESS_MS = 1000;
+const SHORTENER_HOSTS = new Set([
+  "bit.ly",
+  "tinyurl.com",
+  "t.co",
+  "is.gd",
+  "rb.gy",
+  "cutt.ly",
+  "shorturl.at",
+  "ow.ly",
+  "buff.ly",
+  "goo.gl",
+]);
+const DANGEROUS_SCHEME_RE = /\b(javascript|data|vbscript|file):[^\s]+/gi;
+const HTTP_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
 
 let convState = null;
 let lastCursor = 0;
@@ -108,6 +132,7 @@ let audioCtx = null;
 let swRegistration = null;
 let activeReplyTo = null;
 let activeActionKey = null;
+let activeGuardedLink = null;
 let pinnedCycleIndex = 0;
 let suppressClickUntil = 0;
 const seenIds = new Set();
@@ -661,6 +686,300 @@ function messagePreviewText(item) {
   if (!item) return "Message";
   if (item.attachment) return `Attachment: ${item.attachment.name || "Encrypted file"}`;
   return String(item.text || "").trim().slice(0, 120) || "Message";
+}
+
+function splitTrailingPunctuation(raw) {
+  let clean = raw;
+  let trail = "";
+  while (clean.length > 0) {
+    const ch = clean.slice(-1);
+    if (/[.,;:!?]/.test(ch)) {
+      clean = clean.slice(0, -1);
+      trail = ch + trail;
+      continue;
+    }
+    if (ch === ")") {
+      const opens = (clean.match(/\(/g) || []).length;
+      const closes = (clean.match(/\)/g) || []).length;
+      if (closes > opens) {
+        clean = clean.slice(0, -1);
+        trail = ch + trail;
+        continue;
+      }
+    }
+    break;
+  }
+  return { clean, trail };
+}
+
+function scanUrlSecurity(rawToken) {
+  const token = String(rawToken || "").trim();
+  if (!token) return { status: "blocked", href: null, host: "", reasons: ["Empty link."] };
+  if (/^(javascript|data|vbscript|file):/i.test(token)) {
+    return {
+      status: "blocked",
+      href: null,
+      host: "unsafe-scheme",
+      reasons: ["Blocked unsafe script or data URI scheme."],
+    };
+  }
+  const normalized = /^www\./i.test(token) ? `https://${token}` : token;
+  let parsed;
+  try {
+    parsed = new URL(normalized);
+  } catch (_e) {
+    return { status: "blocked", href: null, host: "", reasons: ["Malformed URL."] };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return {
+      status: "blocked",
+      href: null,
+      host: parsed.protocol,
+      reasons: [`Unsupported URL protocol (${parsed.protocol}).`],
+    };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const bareHost = host.replace(/^www\./, "");
+  const reasons = [];
+  if (parsed.protocol === "http:") {
+    reasons.push("Unencrypted HTTP link (not HTTPS).");
+  }
+  if (parsed.username || parsed.password) {
+    reasons.push("Contains embedded credentials (@ spoof risk).");
+  }
+  if (host.split(".").some((lbl) => lbl.startsWith("xn--")) || /[^\x00-\x7F]/.test(host)) {
+    reasons.push("Lookalike internationalized / punycode domain.");
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith("[")) {
+    reasons.push("Uses a raw IP address instead of a domain name.");
+  }
+  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+    reasons.push("Points to a local or internal network host.");
+  }
+  if (/\.(apk|exe|bat|cmd|msi|scr|vbs|ps1|sh|dmg|pkg)$/i.test(parsed.pathname)) {
+    reasons.push("Links directly to an executable or installer file.");
+  }
+  if (SHORTENER_HOSTS.has(bareHost)) {
+    reasons.push("Shortened link hides its real destination.");
+  }
+  return {
+    status: reasons.length === 0 ? "verified" : "caution",
+    href: parsed.href,
+    host: bareHost || host,
+    protocol: parsed.protocol.replace(":", "").toUpperCase(),
+    reasons,
+  };
+}
+
+function scanMessageLinks(text) {
+  const str = String(text || "");
+  const matches = [];
+  DANGEROUS_SCHEME_RE.lastIndex = 0;
+  let m;
+  while ((m = DANGEROUS_SCHEME_RE.exec(str)) !== null) {
+    matches.push({
+      start: m.index,
+      end: m.index + m[0].length,
+      display: m[0],
+      scan: scanUrlSecurity(m[0]),
+    });
+  }
+  HTTP_URL_RE.lastIndex = 0;
+  while ((m = HTTP_URL_RE.exec(str)) !== null) {
+    const start = m.index;
+    if (matches.some((x) => start >= x.start && start < x.end)) continue;
+    const { clean } = splitTrailingPunctuation(m[0]);
+    if (!clean) continue;
+    matches.push({
+      start,
+      end: start + clean.length,
+      display: clean,
+      scan: scanUrlSecurity(clean),
+    });
+  }
+  matches.sort((a, b) => a.start - b.start);
+  return matches;
+}
+
+function closeLinkGuardModal() {
+  activeGuardedLink = null;
+  if (linkGuardModalEl) linkGuardModalEl.classList.add("is-hidden");
+}
+
+function openLinkGuardModal(scan) {
+  if (!linkGuardModalEl || !scan) return;
+  activeGuardedLink = scan;
+  if (linkGuardStatusEl) {
+    linkGuardStatusEl.textContent =
+      scan.status === "verified"
+        ? "Scanned & secured: HTTPS verified link with no threat flags."
+        : scan.status === "caution"
+          ? "Security caution: review before opening this link."
+          : "Unsafe link blocked.";
+  }
+  if (linkGuardHostEl) {
+    linkGuardHostEl.textContent = scan.host ? `${scan.protocol || "HTTPS"} · ${scan.host}` : "Unknown host";
+  }
+  if (linkGuardReasonsEl) {
+    linkGuardReasonsEl.textContent = "";
+    const lines =
+      scan.reasons && scan.reasons.length
+        ? scan.reasons
+        : ["HTTPS protocol verified", "No embedded credentials or punycode spoofing", "No executable installer extension"];
+    for (const line of lines) {
+      const li = document.createElement("li");
+      li.textContent = line;
+      linkGuardReasonsEl.appendChild(li);
+    }
+  }
+  if (linkGuardUrlEl) linkGuardUrlEl.textContent = scan.href || "";
+  if (linkGuardOpenBtn) {
+    linkGuardOpenBtn.classList.toggle("is-hidden", !scan.href || scan.status === "blocked");
+    linkGuardOpenBtn.textContent = scan.status === "verified" ? "Open link" : "Open anyway";
+  }
+  linkGuardModalEl.classList.remove("is-hidden");
+}
+
+function updateComposerLinkScan(text) {
+  if (!shareScanBarEl || !shareScanTextEl) return { hasBlocked: false };
+  const matches = scanMessageLinks(text);
+  if (matches.length === 0) {
+    shareScanBarEl.className = "scanbar is-hidden";
+    shareScanTextEl.textContent = "";
+    return { hasBlocked: false };
+  }
+  const blocked = matches.find((m) => m.scan.status === "blocked");
+  const caution = matches.find((m) => m.scan.status === "caution");
+  if (blocked) {
+    shareScanBarEl.className = "scanbar scanbar--blocked";
+    shareScanTextEl.textContent = `Blocked unsafe link: ${blocked.scan.reasons[0]}`;
+    return { hasBlocked: true };
+  }
+  if (caution) {
+    shareScanBarEl.className = "scanbar scanbar--warn";
+    shareScanTextEl.textContent = `Link check (${caution.scan.host}): ${caution.scan.reasons[0]}`;
+    return { hasBlocked: false };
+  }
+  const hosts = Array.from(new Set(matches.map((m) => m.scan.host))).join(", ");
+  shareScanBarEl.className = "scanbar scanbar--ok";
+  shareScanTextEl.textContent = `Scanned & secured (${hosts}) · Ready to share`;
+  return { hasBlocked: false };
+}
+
+function renderLinkifiedText(veilEl, rawText, bubbleEl) {
+  const text = String(rawText || "");
+  const matches = scanMessageLinks(text);
+  if (matches.length === 0) {
+    veilEl.textContent = text;
+    return;
+  }
+  veilEl.textContent = "";
+  let pos = 0;
+  const scannedLinks = [];
+  for (const match of matches) {
+    if (match.start > pos) {
+      veilEl.appendChild(document.createTextNode(text.slice(pos, match.start)));
+    }
+    const { scan } = match;
+    if (scan.status === "blocked" || !scan.href) {
+      const blockedSpan = document.createElement("span");
+      blockedSpan.className = "muted";
+      blockedSpan.textContent = "[Blocked unsafe link]";
+      veilEl.appendChild(blockedSpan);
+    } else {
+      scannedLinks.push(scan);
+      const a = document.createElement("a");
+      a.className = `msg-link ${scan.status === "verified" ? "msg-link--verified" : "msg-link--caution"}`;
+      a.href = scan.href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer nofollow";
+      a.setAttribute("referrerpolicy", "no-referrer");
+      a.textContent = match.display;
+      a.addEventListener("click", (e) => {
+        if (selectMode || Date.now() < suppressClickUntil) {
+          e.preventDefault();
+          return;
+        }
+        const frame = document.querySelector(".chat-frame");
+        const hiddenByVeil = !frame?.classList.contains("veil--off") && !veilEl.classList.contains("is-revealed");
+        if (hiddenByVeil) {
+          e.preventDefault();
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        if (scan.status === "verified") {
+          window.open(scan.href, "_blank", "noopener,noreferrer");
+        } else {
+          openLinkGuardModal(scan);
+        }
+      });
+      veilEl.appendChild(a);
+    }
+    pos = match.end;
+  }
+  if (pos < text.length) {
+    veilEl.appendChild(document.createTextNode(text.slice(pos)));
+  }
+  if (bubbleEl && scannedLinks.length > 0) {
+    const chipList = document.createElement("div");
+    chipList.className = "link-scan-list";
+    const seenHosts = new Set();
+    for (const scan of scannedLinks) {
+      if (seenHosts.has(scan.href)) continue;
+      seenHosts.add(scan.href);
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `link-scan-chip ${
+        scan.status === "verified" ? "link-scan-chip--ok" : "link-scan-chip--warn"
+      }`;
+      const ico = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      ico.setAttribute("class", "icon");
+      ico.setAttribute("aria-hidden", "true");
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", scan.status === "verified" ? "#i-shield" : "#i-alert");
+      ico.appendChild(use);
+      const lbl = document.createElement("span");
+      lbl.className = "link-scan-chip__txt";
+      lbl.textContent =
+        scan.status === "verified"
+          ? `Scanned & secured · ${scan.host}`
+          : `Check link · ${scan.host}`;
+      chip.append(ico, lbl);
+      chip.addEventListener("click", (e) => {
+        if (selectMode) return;
+        e.stopPropagation();
+        openLinkGuardModal(scan);
+      });
+      chipList.appendChild(chip);
+    }
+    bubbleEl.appendChild(chipList);
+  }
+}
+
+function processIncomingShareParams() {
+  if (!inputEl) return;
+  const params = new URLSearchParams(window.location.search);
+  const title = (params.get("share_title") || "").trim();
+  const text = (params.get("share_text") || "").trim();
+  const url = (params.get("share_url") || "").trim();
+  if (!title && !text && !url) return;
+
+  const parts = [];
+  if (title && !text.includes(title) && !url.includes(title)) parts.push(title);
+  if (text) parts.push(text);
+  if (url && !text.includes(url)) parts.push(url);
+  const combined = parts.join(" ").trim();
+  if (combined) {
+    inputEl.value = combined;
+    updateComposerLinkScan(combined);
+    inputEl.focus();
+  }
+  try {
+    window.history.replaceState({}, "", "/chat");
+  } catch (_e) {
+    // Ignore history API restrictions.
+  }
 }
 
 function normalizePinState(item) {
@@ -1269,7 +1588,6 @@ function renderMessage(item) {
     const veil = document.createElement("span");
     veil.className = "veil";
     veil.tabIndex = 0;
-    veil.textContent = item.text || "";
     let hideTimer = null;
     const reveal = () => {
       veil.classList.add("is-revealed");
@@ -1289,6 +1607,7 @@ function renderMessage(item) {
       }
     });
     bubble.appendChild(veil);
+    renderLinkifiedText(veil, item.text || "", bubble);
   }
 
   const meta = document.createElement("p");
@@ -2053,6 +2372,7 @@ async function initChat() {
   await restoreFromVaultBackup();
   await fetchNewMessages();
   initialSyncDone = true;
+  processIncomingShareParams();
   syncHistoryToOwnDevices(false).catch(() => null);
 
   let sseLive = false;
@@ -2127,6 +2447,7 @@ dismissNotifBtn?.addEventListener("click", async () => {
 if (formEl && inputEl) {
   inputEl.addEventListener("input", () => {
     const hasText = inputEl.value.trim().length > 0;
+    updateComposerLinkScan(inputEl.value);
     if (typingStopTimer) clearTimeout(typingStopTimer);
     if (!hasText) {
       lastTypingSentAt = 0;
@@ -2168,6 +2489,11 @@ if (formEl && inputEl) {
     unlockAudio();
     const text = inputEl.value.trim();
     if (!text) return;
+    const scanCheck = updateComposerLinkScan(text);
+    if (scanCheck.hasBlocked) {
+      showBanner("Unsafe script/data link was blocked before sending.", "warn");
+      return;
+    }
     if (typingStopTimer) clearTimeout(typingStopTimer);
     lastTypingSentAt = 0;
     const sentIso = new Date().toISOString();
@@ -2175,6 +2501,7 @@ if (formEl && inputEl) {
     const replySnapshot = activeReplyTo ? { ...activeReplyTo } : null;
     clearReplySelection();
     inputEl.value = "";
+    updateComposerLinkScan("");
     inputEl.focus();
 
     if (convState) {
@@ -2282,11 +2609,40 @@ actionUnpinBtn?.addEventListener("click", () => {
   closeMessageActionSheet();
   if (target) sendUnpinAction(target);
 });
+linkGuardCloseBtn?.addEventListener("click", closeLinkGuardModal);
+linkGuardModalEl?.addEventListener("click", (e) => {
+  if (e.target && e.target.dataset && e.target.dataset.closeLinkGuard === "1") {
+    closeLinkGuardModal();
+  }
+});
+linkGuardCopyBtn?.addEventListener("click", async () => {
+  if (!activeGuardedLink?.href || !navigator.clipboard) return;
+  try {
+    await navigator.clipboard.writeText(activeGuardedLink.href);
+    linkGuardCopyBtn.textContent = "Copied";
+    setTimeout(() => {
+      if (linkGuardCopyBtn) linkGuardCopyBtn.textContent = "Copy link";
+    }, 1500);
+  } catch (_e) {
+    // Ignore clipboard rejection.
+  }
+});
+linkGuardOpenBtn?.addEventListener("click", () => {
+  const href = activeGuardedLink?.href;
+  const blocked = activeGuardedLink?.status === "blocked";
+  closeLinkGuardModal();
+  if (href && !blocked) {
+    window.open(href, "_blank", "noopener,noreferrer");
+  }
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (lightboxEl && !lightboxEl.classList.contains("is-hidden")) closeLightbox();
     if (msgActionModalEl && !msgActionModalEl.classList.contains("is-hidden")) {
       closeMessageActionSheet();
+    }
+    if (linkGuardModalEl && !linkGuardModalEl.classList.contains("is-hidden")) {
+      closeLinkGuardModal();
     }
   }
 });

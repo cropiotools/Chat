@@ -152,7 +152,29 @@
     </div>
   </div>
 
+  <div id="link-guard-modal" class="lightbox is-hidden" role="dialog" aria-modal="true" aria-labelledby="link-guard-title">
+    <div class="lightbox__backdrop" data-close-link-guard="1"></div>
+    <div class="lightbox__panel actionmodal__panel">
+      <div class="lightbox__bar">
+        <h2 id="link-guard-title" class="fs-15">Link security check</h2>
+        <button id="link-guard-close" class="btn btn--quiet fs-12" type="button">Close</button>
+      </div>
+      <p id="link-guard-status" class="fs-13 fw-600"></p>
+      <p id="link-guard-host" class="actionmodal__preview fs-13"></p>
+      <ul id="link-guard-reasons" class="scanlist fs-12 muted"></ul>
+      <p id="link-guard-url" class="fs-12 muted break-url"></p>
+      <div class="row">
+        <button id="link-guard-copy" class="btn btn--outline fs-13" type="button">Copy link</button>
+        <button id="link-guard-open" class="btn btn--primary fs-13" type="button">Open link</button>
+      </div>
+    </div>
+  </div>
+
   <form id="chat-composer" class="composer composer--stack" novalidate>
+    <div id="share-scan-bar" class="scanbar is-hidden" role="status" aria-live="polite">
+      <svg class="icon scanbar__ico" aria-hidden="true"><use href="#i-shield"/></svg>
+      <span id="share-scan-text" class="scanbar__text"></span>
+    </div>
     <div id="reply-chip" class="replybar is-hidden" role="status" aria-live="polite">
       <div class="replybar__body">
         <span id="reply-label" class="replybar__title"></span>

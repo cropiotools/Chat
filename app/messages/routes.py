@@ -385,10 +385,61 @@ def _is_partner_typing(conv_id: uuid.UUID, partner: Account | None) -> bool:
 
 @messages_bp.get("/sw.js")
 def notification_sw():
-    """Minimal notification-only service worker (root scope, gate-protected)."""
+    """Minimal notification + share-target service worker (root scope, gate-protected)."""
     if not has_valid_entry_gate():
         return uniform_404()
     resp = send_from_directory(current_app.static_folder, "sw.js", mimetype="text/javascript")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@messages_bp.get("/manifest.webmanifest")
+def pwa_manifest():
+    """Serve PWA manifest with Web Share Target so mobile apps can share links into Duet."""
+    if not has_valid_entry_gate():
+        return uniform_404()
+    manifest = {
+        "name": "Duet",
+        "short_name": "Duet",
+        "start_url": "/chat",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#F6F7F9",
+        "theme_color": "#0F766E",
+        "icons": [
+            {
+                "src": "/static/img/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": "/static/img/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+            {
+                "src": "/static/img/favicon.svg",
+                "sizes": "any",
+                "type": "image/svg+xml",
+            },
+        ],
+        "share_target": {
+            "action": "/chat",
+            "method": "GET",
+            "params": {
+                "title": "share_title",
+                "text": "share_text",
+                "url": "share_url",
+            },
+        },
+    }
+    resp = Response(
+        json.dumps(manifest),
+        status=200,
+        content_type="application/manifest+json; charset=utf-8",
+    )
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

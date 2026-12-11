@@ -1392,5 +1392,101 @@ tr.row--hl { background: var(--accent-tint); }
   }
 }
 
+.msg-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+.msg-link--caution {
+  color: var(--warning);
+}
+.msg--me .msg-link {
+  color: #bae6fd;
+}
+.msg--me .msg-link--caution {
+  color: #fde68a;
+}
+
+.link-scan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.link-scan-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-12);
+  cursor: pointer;
+  text-align: left;
+}
+.link-scan-chip__txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-scan-chip--ok {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+}
+.link-scan-chip--warn {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+}
+.msg--me .link-scan-chip {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--on-bubble-me);
+}
+.msg--me .link-scan-chip--warn {
+  color: #fde68a;
+  border-color: rgba(253, 230, 138, 0.45);
+}
+
+.scanbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: var(--fs-12);
+}
+.scanbar__ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.scanbar--ok {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 38%, var(--border));
+}
+.scanbar--warn {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+}
+.scanbar--blocked {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+.scanlist {
+  margin: 0;
+  padding-left: 18px;
+}
+.break-url {
+  margin: 0;
+  word-break: break-all;
+}
+
 
 

@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="referrer" content="no-referrer">
 <title>{% block title %}Duet{% endblock %}</title>
-{% block favicon %}<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}">{% endblock %}
+{% block favicon %}<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}"><link rel="apple-touch-icon" href="{{ url_for('static', filename='img/icon-192.png') }}"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0F766E">{% endblock %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 <body>
