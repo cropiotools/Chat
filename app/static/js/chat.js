@@ -91,10 +91,17 @@ const linkGuardCopyBtn = document.getElementById("link-guard-copy");
 const linkGuardOpenBtn = document.getElementById("link-guard-open");
 const shareScanBarEl = document.getElementById("share-scan-bar");
 const shareScanTextEl = document.getElementById("share-scan-text");
+const jumpNewBtnEl = document.getElementById("jump-new-btn");
+const jumpNewCountEl = document.getElementById("jump-new-count");
+const actionEditBtn = document.getElementById("action-edit-btn");
+const editChipEl = document.getElementById("edit-chip");
+const editSnippetEl = document.getElementById("edit-snippet");
+const editCancelBtn = document.getElementById("edit-cancel");
 
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
 const PIN_DURATION_MS = { "24h": 24 * 3600 * 1000, "7d": 7 * 86400 * 1000, always: null };
 const LONG_PRESS_MS = 1000;
+const EDIT_WINDOW_MS = 30 * 60 * 1000;
 const SHORTENER_HOSTS = new Set([
   "bit.ly",
   "tinyurl.com",
@@ -131,10 +138,12 @@ let unreadCount = 0;
 let audioCtx = null;
 let swRegistration = null;
 let activeReplyTo = null;
+let activeEditTarget = null;
 let activeActionKey = null;
 let activeGuardedLink = null;
 let pinnedCycleIndex = 0;
 let suppressClickUntil = 0;
+let unseenWhileScrolledUp = 0;
 const seenIds = new Set();
 const itemMap = new Map();
 const selectedKeys = new Set();
@@ -473,6 +482,7 @@ function clearReplySelection() {
 
 function selectMessageForReply(item) {
   if (!item || !item.idempotency_key || selectMode) return;
+  if (activeEditTarget) clearEditMode(true);
   const snippet = item.attachment
     ? `Attachment: ${item.attachment.name || "Encrypted file"}`
     : String(item.text || "").trim().slice(0, 120) || "Message";
@@ -531,8 +541,25 @@ function exitSelectMode() {
   updateSelectUI();
 }
 
+function isNearBottom(thresholdPx = 90) {
+  if (!threadEl) return true;
+  return threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight <= thresholdPx;
+}
+
+function updateJumpNewBtn() {
+  if (!jumpNewBtnEl || !jumpNewCountEl) return;
+  if (unseenWhileScrolledUp <= 0 || isNearBottom(60)) {
+    unseenWhileScrolledUp = 0;
+    jumpNewBtnEl.classList.add("is-hidden");
+    return;
+  }
+  jumpNewCountEl.textContent = String(unseenWhileScrolledUp);
+  jumpNewBtnEl.classList.remove("is-hidden");
+}
+
 function updateTypingBanner(isTyping) {
   if (!typingEl) return;
+  const wasNear = isNearBottom(90);
   if (isTyping && convState) {
     if (typingTextEl) {
       typingTextEl.textContent = resolveDisplayName(
@@ -545,7 +572,7 @@ function updateTypingBanner(isTyping) {
       threadEl.appendChild(typingEl);
     }
     typingEl.classList.remove("is-hidden");
-    if (threadEl) threadEl.scrollTop = threadEl.scrollHeight;
+    if (threadEl && wasNear) threadEl.scrollTop = threadEl.scrollHeight;
   } else {
     typingEl.classList.add("is-hidden");
   }
@@ -1122,6 +1149,106 @@ function applyPinUpdate({ targetKey, pinned, updatedAt }) {
   return true;
 }
 
+function isMessageEditable(item) {
+  if (!item || !convState || item.pending || item.failed || item.attachment) return false;
+  if (item.sender_account_id !== convState.self.id) return false;
+  const sentMs = new Date(item.sent_at || item.server_received_at || 0).getTime();
+  if (!Number.isFinite(sentMs) || sentMs <= 0) return false;
+  return Date.now() - sentMs <= EDIT_WINDOW_MS;
+}
+
+function formatMetaStatusText(item, isMe) {
+  if (!item) return "";
+  if (item.pending) return "Sending...";
+  if (item.failed) return "Failed to send";
+  const baseTime = formatTime(item.sent_at || item.server_received_at);
+  const editedTag = item.edited_at ? " · edited" : "";
+  return isMe ? `${baseTime}${editedTag}` : `${baseTime}${editedTag} · Delivered`;
+}
+
+function clearEditMode(clearInput = true) {
+  activeEditTarget = null;
+  if (editChipEl) editChipEl.classList.add("is-hidden");
+  if (editSnippetEl) editSnippetEl.textContent = "";
+  if (clearInput && inputEl) {
+    inputEl.value = "";
+    updateComposerLinkScan("");
+  }
+}
+
+function startEditingMessage(item) {
+  if (!isMessageEditable(item)) {
+    showBanner("Messages can only be edited within 30 minutes of sending.", "warn");
+    return;
+  }
+  clearReplySelection();
+  activeEditTarget = item;
+  if (editSnippetEl) editSnippetEl.textContent = messagePreviewText(item);
+  if (editChipEl) editChipEl.classList.remove("is-hidden");
+  if (inputEl) {
+    inputEl.value = item.text || "";
+    updateComposerLinkScan(inputEl.value);
+    inputEl.focus();
+  }
+}
+
+function applyEditUpdate({ targetKey, senderAccountId, text, editedAt }) {
+  const target = itemMap.get(targetKey);
+  if (!target || target.attachment) return false;
+  if (senderAccountId && target.sender_account_id !== senderAccountId) return false;
+  const sentMs = new Date(target.sent_at || target.server_received_at || 0).getTime();
+  const editMs = new Date(editedAt || 0).getTime() || Date.now();
+  if (!Number.isFinite(sentMs) || editMs - sentMs > EDIT_WINDOW_MS + 60000) return false;
+  if ((target.edit_ts || 0) > editMs) return false;
+
+  target.edit_ts = editMs;
+  target.text = String(text || "");
+  target.edited_at = editedAt || new Date(editMs).toISOString();
+
+  const node = getMsgNode(targetKey);
+  if (node) {
+    const bubble = node.querySelector(".bubble");
+    const veil = bubble ? bubble.querySelector(".veil") : null;
+    if (bubble) {
+      for (const oldScan of bubble.querySelectorAll(".link-scan-list")) oldScan.remove();
+      if (veil) renderLinkifiedText(veil, target.text, bubble);
+    }
+    const isMe = Boolean(convState && target.sender_account_id === convState.self.id);
+    const metaSpan = node.querySelector(".msg__meta-text");
+    if (metaSpan) metaSpan.textContent = formatMetaStatusText(target, isMe);
+  }
+  saveEncryptedHistoryItem(target).catch(() => null);
+  refreshPinnedBar();
+  return true;
+}
+
+async function submitMessageEdit(target, newText) {
+  if (!convState || !target || !target.idempotency_key) return;
+  if (!isMessageEditable(target)) {
+    showBanner("Edit window expired (30 minutes).", "warn");
+    return;
+  }
+  const editedAt = new Date().toISOString();
+  applyEditUpdate({
+    targetKey: target.idempotency_key,
+    senderAccountId: convState.self.id,
+    text: newText,
+    editedAt,
+  });
+  scheduleVaultBackupSync();
+  try {
+    await sendEncryptedPayload({
+      v: 1,
+      type: "edit",
+      target_key: target.idempotency_key,
+      text: newText,
+      edited_at: editedAt,
+    });
+  } catch (err) {
+    showBanner(err && err.message ? err.message : "Could not sync edit.", "warn");
+  }
+}
+
 function closeMessageActionSheet() {
   activeActionKey = null;
   if (msgActionModalEl) msgActionModalEl.classList.add("is-hidden");
@@ -1153,6 +1280,7 @@ function openMessageActionSheet(item) {
     }
   }
   const isPinned = Boolean(normalizePinState(liveItem));
+  if (actionEditBtn) actionEditBtn.classList.toggle("is-hidden", !isMessageEditable(liveItem));
   if (actionPinGroupEl) actionPinGroupEl.classList.toggle("is-hidden", isPinned);
   if (actionUnpinBtn) actionUnpinBtn.classList.toggle("is-hidden", !isPinned);
   msgActionModalEl.classList.remove("is-hidden");
@@ -1638,16 +1766,13 @@ function renderMessage(item) {
   pinTxt.className = "msg__pin-text";
   pinBadge.append(pinSvg, pinTxt);
 
+  metaText.textContent = formatMetaStatusText(item, isMe);
   if (isMe) {
-    metaText.textContent = item.pending
-      ? "Sending..."
-      : formatTime(item.sent_at || item.server_received_at);
     const tickEl = document.createElement("span");
     tickEl.className = "msg__ticks";
     applyTickToElement(tickEl, item);
     meta.append(selectLabel, metaText, tickEl, pinBadge);
   } else {
-    metaText.textContent = `${formatTime(item.sent_at || item.server_received_at)} · Delivered`;
     meta.append(selectLabel, metaText, pinBadge);
   }
   applyPinBadgeForNode(msg, item);
@@ -1766,6 +1891,9 @@ function renderMessage(item) {
 
   msg.append(sender, bubble, reactionsEl, meta);
   renderReactionsForNode(msg, item);
+  const wasNearBottom = isNearBottom(90);
+  const prevScrollTop = threadEl.scrollTop;
+  const prevScrollHeight = threadEl.scrollHeight;
   // Insert in timestamp order so synced history interleaves cleanly.
   const myTs = Number(msg.dataset.ts || 0);
   const afterNode = Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)")).find(
@@ -1780,7 +1908,16 @@ function renderMessage(item) {
   }
   updateEmptyState();
   refreshPinnedBar();
-  threadEl.scrollTop = threadEl.scrollHeight;
+  if (!initialSyncDone || wasNearBottom || isMe) {
+    threadEl.scrollTop = threadEl.scrollHeight;
+    unseenWhileScrolledUp = 0;
+  } else if (afterNode) {
+    // Preserve reading position when older messages are interleaved above viewport.
+    threadEl.scrollTop = prevScrollTop + (threadEl.scrollHeight - prevScrollHeight);
+  } else {
+    unseenWhileScrolledUp += 1;
+  }
+  updateJumpNewBtn();
 }
 
 function updateMessageMetaStatus(targetKey, statusText, isFailed = false) {
@@ -1962,6 +2099,7 @@ async function clearChatScope(scope) {
   for (const b of clearBtns) b.disabled = true;
   try {
     clearReplySelection();
+    clearEditMode(true);
     exitSelectMode();
     if (scope === "all") {
       await idbClearHistory();
@@ -1981,6 +2119,8 @@ async function clearChatScope(scope) {
       }
       updateEmptyState();
       refreshPinnedBar();
+      unseenWhileScrolledUp = 0;
+      updateJumpNewBtn();
     } else {
       const cutoffMs = Date.now() - (scope === "last_1d" ? 1 : 2) * 86400 * 1000;
       const allHist = await loadEncryptedHistory(convState.conversation_id);
@@ -2168,6 +2308,19 @@ async function fetchNewMessages() {
           }
           continue;
         }
+        if (plain.type === "edit" && plain.target_key) {
+          if (
+            applyEditUpdate({
+              targetKey: plain.target_key,
+              senderAccountId: env.sender_account_id,
+              text: plain.text,
+              editedAt: plain.edited_at || env.server_received_at,
+            })
+          ) {
+            scheduleVaultBackupSync();
+          }
+          continue;
+        }
         if (deletedKeys.has(env.idempotency_key)) continue;
         const alreadySeen = seenIds.has(env.idempotency_key);
         const item = {
@@ -2292,7 +2445,7 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
     renderMessage(myItem);
     updateMessageMetaStatus(
       idempotencyKey,
-      formatTime(myItem.sent_at || serverTs)
+      formatMetaStatusText(myItem, true)
     );
     scheduleVaultBackupSync();
   }
@@ -2337,6 +2490,7 @@ async function initChat() {
     }
   });
   threadEl?.addEventListener("pointerdown", () => maybeSendReadReceipt(), { passive: true });
+  threadEl?.addEventListener("scroll", () => updateJumpNewBtn(), { passive: true });
   inputEl?.addEventListener("focus", () => maybeSendReadReceipt());
 
   const curResp = await fetch("/v1/conversations/current");
@@ -2494,6 +2648,12 @@ if (formEl && inputEl) {
       showBanner("Unsafe script/data link was blocked before sending.", "warn");
       return;
     }
+    if (activeEditTarget) {
+      const targetToEdit = itemMap.get(activeEditTarget.idempotency_key) || activeEditTarget;
+      clearEditMode(true);
+      await submitMessageEdit(targetToEdit, text);
+      return;
+    }
     if (typingStopTimer) clearTimeout(typingStopTimer);
     lastTypingSentAt = 0;
     const sentIso = new Date().toISOString();
@@ -2536,12 +2696,20 @@ if (formEl && inputEl) {
 }
 
 replyCancelBtn?.addEventListener("click", clearReplySelection);
+editCancelBtn?.addEventListener("click", () => clearEditMode(true));
+jumpNewBtnEl?.addEventListener("click", () => {
+  if (!threadEl) return;
+  unseenWhileScrolledUp = 0;
+  updateJumpNewBtn();
+  threadEl.scrollTo({ top: threadEl.scrollHeight, behavior: "smooth" });
+});
 
 selectToggleBtn?.addEventListener("click", () => {
   if (selectMode) {
     exitSelectMode();
   } else {
     clearReplySelection();
+    clearEditMode(false);
     selectMode = true;
     updateSelectUI();
   }
@@ -2595,6 +2763,11 @@ actionReplyBtn?.addEventListener("click", () => {
   const target = activeActionKey ? itemMap.get(activeActionKey) : null;
   closeMessageActionSheet();
   if (target) selectMessageForReply(target);
+});
+actionEditBtn?.addEventListener("click", () => {
+  const target = activeActionKey ? itemMap.get(activeActionKey) : null;
+  closeMessageActionSheet();
+  if (target) startEditingMessage(target);
 });
 actionPinGroupEl?.addEventListener("click", (e) => {
   const btn = e.target && e.target.closest("[data-pin-dur]");

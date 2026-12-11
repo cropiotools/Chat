@@ -63,18 +63,24 @@
     </div>
   </div>
 
-  <div id="chat-thread" class="thread" aria-label="Encrypted messages">
-    <div id="chat-empty" class="empty">
-      <span class="empty__icon"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></span>
-      <p class="empty__title">No messages yet</p>
-      <p>Say hello — messages are encrypted on your device.</p>
-    </div>
-    <div id="typing-indicator" class="msg msg--them msg--typing is-hidden" role="status" aria-live="polite">
-      <p id="typing-text" class="msg__sender"></p>
-      <div class="bubble bubble--typing" aria-label="Partner is typing">
-        <span class="typing__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+  <div class="thread-wrap">
+    <div id="chat-thread" class="thread" aria-label="Encrypted messages">
+      <div id="chat-empty" class="empty">
+        <span class="empty__icon"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></span>
+        <p class="empty__title">No messages yet</p>
+        <p>Say hello — messages are encrypted on your device.</p>
+      </div>
+      <div id="typing-indicator" class="msg msg--them msg--typing is-hidden" role="status" aria-live="polite">
+        <p id="typing-text" class="msg__sender"></p>
+        <div class="bubble bubble--typing" aria-label="Partner is typing">
+          <span class="typing__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>
       </div>
     </div>
+    <button id="jump-new-btn" class="jumpnew is-hidden" type="button" aria-label="Jump to latest messages">
+      <span class="jumpnew__arrow" aria-hidden="true">↓</span>
+      <span id="jump-new-count" class="jumpnew__count">0</span>
+    </button>
   </div>
 
   <div id="select-bar" class="selectbar is-hidden" role="region" aria-label="Message selection actions">
@@ -139,6 +145,7 @@
       <p id="action-msg-preview" class="actionmodal__preview muted fs-13"></p>
       <div class="stack stack--tight">
         <button id="action-reply-btn" class="btn btn--outline btn--block" type="button">Reply to message</button>
+        <button id="action-edit-btn" class="btn btn--outline btn--block is-hidden" type="button">Edit message</button>
         <div id="action-pin-group" class="pin-dur-group">
           <span class="pin-dur-group__label fs-12 muted">Pin message for</span>
           <div class="pin-dur-group__btns">
@@ -174,6 +181,15 @@
     <div id="share-scan-bar" class="scanbar is-hidden" role="status" aria-live="polite">
       <svg class="icon scanbar__ico" aria-hidden="true"><use href="#i-shield"/></svg>
       <span id="share-scan-text" class="scanbar__text"></span>
+    </div>
+    <div id="edit-chip" class="replybar replybar--edit is-hidden" role="status" aria-live="polite">
+      <div class="replybar__body">
+        <span class="replybar__title">Editing message</span>
+        <span id="edit-snippet" class="replybar__snippet"></span>
+      </div>
+      <button id="edit-cancel" class="icon-btn replybar__close" type="button" aria-label="Cancel edit">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
     </div>
     <div id="reply-chip" class="replybar is-hidden" role="status" aria-live="polite">
       <div class="replybar__body">
