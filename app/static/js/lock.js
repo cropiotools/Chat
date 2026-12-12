@@ -30,6 +30,14 @@ async function getSessionCsrf() {
 }
 
 getSessionCsrf().catch(() => null);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) getSessionCsrf().catch(() => null);
+});
+window.addEventListener("focus", () => getSessionCsrf().catch(() => null));
+window.addEventListener("pageshow", () => getSessionCsrf().catch(() => null));
+setInterval(() => {
+  if (!document.hidden) getSessionCsrf().catch(() => null);
+}, 60000);
 
 if (btn) {
   btn.addEventListener("click", async () => {
