@@ -65,6 +65,7 @@
   <div id="call-mini-bar" class="callmini is-hidden" role="region" aria-label="Active call bar">
     <span id="call-mini-status" class="callmini__meta">
       <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+      <span id="call-mini-spinner" class="spinner spinner--sm is-hidden" aria-hidden="true"></span>
       <span id="call-mini-name" class="callmini__name">{{ partner.display_name if partner else "Call" }}</span>
       <span id="call-mini-timer" class="callmini__timer tnum">00:00</span>
     </span>
@@ -277,6 +278,7 @@
       <span id="call-overlay-name" class="callbar__name">{{ partner.display_name if partner else "Partner" }}</span>
       <span id="call-conn-badge" class="badge badge--accent" title="Traffic encryption and relay status">
         <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+        <span id="call-conn-spinner" class="spinner spinner--sm is-hidden" aria-hidden="true"></span>
         <span id="call-conn-text">Connecting…</span>
       </span>
       <span id="call-sas-badge" class="badge mono is-hidden" title="Compare this code aloud to confirm call security">Code ----</span>
@@ -312,7 +314,10 @@
       </div>
     </div>
 
-    <div id="call-status-note" class="callstatus fs-12 muted is-hidden" role="status" aria-live="polite"></div>
+    <div id="call-status-note" class="callstatus fs-12 muted is-hidden" role="status" aria-live="polite">
+      <span id="call-status-spinner" class="spinner spinner--sm is-hidden" aria-hidden="true"></span>
+      <span id="call-status-text"></span>
+    </div>
 
     <div class="callctrls">
       <div class="callbtn">

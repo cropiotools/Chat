@@ -136,6 +136,18 @@ def test_call_lifecycle_ephemeral_signaling_and_zero_sdp_persistence(app):
     db.session.refresh(p_sess)
     assert p_sess.idle_expires_at == p_before_exp
 
+    # Partner device acknowledges incoming banner with ephemeral 'ringing' signal -> caller sees it.
+    ring_ack = pc.post(
+        f"/v1/calls/{call_id}/signal",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"kind": "ringing", "payload": {"device_id": str(ctx["partner"]["dev_id"])}},
+        base_url="https://localhost:5000",
+    )
+    assert ring_ack.status_code == 200
+    pend_ring = oc.get("/v1/calls/pending?after=0", base_url="https://localhost:5000").get_json()
+    assert any(s["kind"] == "ringing" for s in pend_ring["signals"])
+    o_cursor_pre = pend_ring["next_seq"]
+
     # Partner accepts the call.
     acc_r = pc.post(
         f"/v1/calls/{call_id}/accept",
@@ -147,7 +159,7 @@ def test_call_lifecycle_ephemeral_signaling_and_zero_sdp_persistence(app):
     assert acc_r.get_json()["outcome"] == "active"
 
     # Owner gets accept signal, then sends ephemeral offer + screen renegotiate.
-    pend_o = oc.get("/v1/calls/pending?after=0", base_url="https://localhost:5000").get_json()
+    pend_o = oc.get(f"/v1/calls/pending?after={o_cursor_pre}", base_url="https://localhost:5000").get_json()
     assert any(s["kind"] == "accept" for s in pend_o["signals"])
     o_cursor = pend_o["next_seq"]
 
@@ -184,6 +196,18 @@ def test_call_lifecycle_ephemeral_signaling_and_zero_sdp_persistence(app):
     assert sig3.status_code == 200
     pend_o2 = oc.get(f"/v1/calls/pending?after={o_cursor}", base_url="https://localhost:5000").get_json()
     assert any(s["kind"] == "answer" for s in pend_o2["signals"])
+    o_cursor = pend_o2["next_seq"]
+
+    # Callee requests ICE restart via media_state, caller sends signed renegotiate offer.
+    ice_req = pc.post(
+        f"/v1/calls/{call_id}/signal",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"kind": "media_state", "payload": {"want_ice_restart": True, "reason": "network_online"}},
+        base_url="https://localhost:5000",
+    )
+    assert ice_req.status_code == 200
+    pend_o3 = oc.get(f"/v1/calls/pending?after={o_cursor}", base_url="https://localhost:5000").get_json()
+    assert any(s["kind"] == "media_state" and s["payload"].get("want_ice_restart") for s in pend_o3["signals"])
 
     # Verify DB & SecurityAuditEvent NEVER store SDP, ICE, or IP addresses.
     row = db.session.get(CallSession, uuid.UUID(call_id))

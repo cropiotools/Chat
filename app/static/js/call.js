@@ -24,6 +24,7 @@ const acceptBtn = document.getElementById("call-accept-btn");
 const declineBtn = document.getElementById("call-decline-btn");
 
 const miniBar = document.getElementById("call-mini-bar");
+const miniSpinnerEl = document.getElementById("call-mini-spinner");
 const miniName = document.getElementById("call-mini-name");
 const miniTimer = document.getElementById("call-mini-timer");
 const miniMicBtn = document.getElementById("call-mini-mic-btn");
@@ -33,6 +34,7 @@ const miniEndBtn = document.getElementById("call-mini-end-btn");
 const overlayEl = document.getElementById("call-overlay");
 const overlayName = document.getElementById("call-overlay-name");
 const connBadge = document.getElementById("call-conn-badge");
+const connSpinnerEl = document.getElementById("call-conn-spinner");
 const connText = document.getElementById("call-conn-text");
 const sasBadge = document.getElementById("call-sas-badge");
 const timerEl = document.getElementById("call-timer");
@@ -50,6 +52,8 @@ const localVideoEl = document.getElementById("call-local-video");
 const localFallbackEl = document.getElementById("call-self-fallback");
 
 const statusNoteEl = document.getElementById("call-status-note");
+const statusSpinnerEl = document.getElementById("call-status-spinner");
+const statusTextEl = document.getElementById("call-status-text");
 const micBtn = document.getElementById("call-mic-btn");
 const micLbl = document.getElementById("call-mic-lbl");
 const camBtn = document.getElementById("call-cam-btn");
@@ -82,6 +86,18 @@ let facingMode = "user";
 let isEnding = false;
 let lastRingingPromptId = "";
 let sigWarningMsg = "";
+let iceBaseLabel = "Connecting…";
+let isReconnecting = false;
+let isLowNetwork = false;
+let hasEverConnected = false;
+let iceRestartTimer = null;
+let statsTimer = null;
+let lastIceRestartAt = 0;
+let iceRestartAttempts = 0;
+let poorStatsStreak = 0;
+let goodStatsStreak = 0;
+let prevStatsSample = null;
+let signalPollFailCount = 0;
 const recordedCallLogIds = new Set();
 
 function emitCallLogRecord(callObj) {
@@ -208,10 +224,142 @@ function syncRotatedCsrf(resp) {
   if (rot && shell) shell.dataset.csrf = rot;
 }
 
-function setStatusNote(msg) {
+function setStatusNote(msg, loading = false) {
   if (!statusNoteEl) return;
-  statusNoteEl.textContent = msg || "";
+  if (statusTextEl) {
+    statusTextEl.textContent = msg || "";
+  } else {
+    statusNoteEl.textContent = msg || "";
+  }
+  statusSpinnerEl?.classList.toggle("is-hidden", !msg || !loading);
   statusNoteEl.classList.toggle("is-hidden", !msg);
+}
+
+function setConnVisualState({ mode = "normal", badgeText = "", noteText = "", loading = false } = {}) {
+  const showSpin = Boolean(loading || mode === "reconnecting" || mode === "connecting");
+  const isWarn = mode === "reconnecting" || mode === "weak";
+  connSpinnerEl?.classList.toggle("is-hidden", !showSpin);
+  miniSpinnerEl?.classList.toggle("is-hidden", !(mode === "reconnecting" || mode === "connecting"));
+  miniBar?.classList.toggle("callmini--warn", isWarn);
+  if (connBadge) {
+    connBadge.classList.toggle("badge--warn", isWarn);
+    connBadge.classList.toggle("badge--accent", !isWarn && iceBaseLabel === "Relay connection");
+  }
+  if (connText) {
+    connText.textContent =
+      badgeText ||
+      (mode === "reconnecting"
+        ? "Reconnecting…"
+        : mode === "weak"
+          ? "Weak signal"
+          : iceBaseLabel);
+  }
+  if (mode === "reconnecting" || mode === "weak" || noteText) {
+    setStatusNote(noteText || sigWarningMsg, showSpin && isWarn);
+  } else {
+    setStatusNote(sigWarningMsg, false);
+  }
+}
+
+function clearReconnectTimers() {
+  if (iceRestartTimer) {
+    clearTimeout(iceRestartTimer);
+    iceRestartTimer = null;
+  }
+}
+
+function stopQualityMonitor() {
+  if (statsTimer) {
+    clearInterval(statsTimer);
+    statsTimer = null;
+  }
+  poorStatsStreak = 0;
+  goodStatsStreak = 0;
+  prevStatsSample = null;
+  isLowNetwork = false;
+}
+
+async function applyVideoBitrateCap(lowNet) {
+  if (!peerConn) return;
+  const sender = peerConn.getSenders().find((s) => s.track && s.track.kind === "video");
+  if (!sender || typeof sender.getParameters !== "function") return;
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+    const targetBitrate = lowNet ? 160000 : 900000;
+    if (params.encodings[0].maxBitrate === targetBitrate) return;
+    params.encodings[0].maxBitrate = targetBitrate;
+    await sender.setParameters(params);
+  } catch (_e) {
+    // Some browsers disallow mid-call bitrate updates.
+  }
+}
+
+function startQualityMonitor() {
+  stopQualityMonitor();
+  statsTimer = setInterval(async () => {
+    if (!peerConn || !activeCall || activeCall.outcome !== "active") return;
+    if (peerConn.connectionState !== "connected" || isReconnecting) return;
+    try {
+      const report = await peerConn.getStats();
+      let rtt = null;
+      let availOut = null;
+      let totalPackets = 0;
+      let totalLost = 0;
+      report.forEach((stat) => {
+        if (stat.type === "candidate-pair" && stat.nominated && stat.state === "succeeded") {
+          if (typeof stat.currentRoundTripTime === "number") rtt = stat.currentRoundTripTime;
+          if (typeof stat.availableOutgoingBitrate === "number") availOut = stat.availableOutgoingBitrate;
+        } else if (stat.type === "inbound-rtp" && !stat.isRemote) {
+          totalPackets += Number(stat.packetsReceived || 0) + Math.max(0, Number(stat.packetsLost || 0));
+          totalLost += Math.max(0, Number(stat.packetsLost || 0));
+        } else if (stat.type === "remote-inbound-rtp") {
+          totalLost += Math.max(0, Number(stat.packetsLost || 0));
+        }
+      });
+
+      let lossRatio = 0;
+      if (prevStatsSample && totalPackets > prevStatsSample.packets) {
+        const dPkts = totalPackets - prevStatsSample.packets;
+        const dLost = Math.max(0, totalLost - prevStatsSample.lost);
+        lossRatio = dPkts > 0 ? dLost / dPkts : 0;
+      }
+      prevStatsSample = { packets: totalPackets, lost: totalLost };
+
+      const poorNow =
+        (rtt !== null && rtt > 0.45) ||
+        lossRatio > 0.08 ||
+        (availOut !== null && availOut < 120000);
+      const healthyNow =
+        (rtt === null || rtt < 0.25) &&
+        lossRatio < 0.02 &&
+        (availOut === null || availOut >= 220000);
+
+      if (poorNow) {
+        poorStatsStreak += 1;
+        goodStatsStreak = 0;
+        if (!isLowNetwork && poorStatsStreak >= 2) {
+          isLowNetwork = true;
+          await applyVideoBitrateCap(true);
+          setConnVisualState({
+            mode: "weak",
+            noteText: "Low network — optimizing audio clarity.",
+            loading: false,
+          });
+        }
+      } else if (healthyNow) {
+        goodStatsStreak += 1;
+        poorStatsStreak = 0;
+        if (isLowNetwork && goodStatsStreak >= 2) {
+          isLowNetwork = false;
+          await applyVideoBitrateCap(false);
+          setConnVisualState({ mode: "normal" });
+        }
+      }
+    } catch (_e) {
+      // Ignore transient stats errors.
+    }
+  }, 3000);
 }
 
 function setIconHref(btn, iconId) {
@@ -339,6 +487,8 @@ function stopMediaTracks() {
 
 function cleanupCallState() {
   stopCallClock();
+  clearReconnectTimers();
+  stopQualityMonitor();
   if (peerConn) {
     try {
       peerConn.close();
@@ -357,12 +507,17 @@ function cleanupCallState() {
   isScreenSharing = false;
   isMinimized = false;
   isEnding = false;
+  isReconnecting = false;
+  hasEverConnected = false;
+  lastIceRestartAt = 0;
+  iceRestartAttempts = 0;
+  signalPollFailCount = 0;
+  iceBaseLabel = "Connecting…";
   lastRingingPromptId = "";
   sigWarningMsg = "";
   incomingBanner?.classList.add("is-hidden");
   sasBadge?.classList.add("is-hidden");
-  setStatusNote("");
-  if (connText) connText.textContent = "Connecting…";
+  setConnVisualState({ mode: "normal", badgeText: "Connecting…", noteText: "", loading: false });
   if (discreetConnEl) discreetConnEl.textContent = "Relay connection";
   showOverlayOrMini();
   updateMediaViews();
@@ -425,16 +580,87 @@ async function verifyRemoteSdpFingerprint(sdp, accountId, deviceId, sigB64) {
   return { ok, fp };
 }
 
-async function createPeerConnection(callId) {
-  const turnResp = await callApi("/v1/calls/turn-credentials", "POST", {});
-  const iceCfg = turnResp && turnResp.ok
+async function fetchIceConfig() {
+  const turnResp = await callApi("/v1/calls/turn-credentials", "POST", {}).catch(() => null);
+  return turnResp && turnResp.ok
     ? await turnResp.json()
     : { ice_servers: [{ urls: ["stun:stun.l.google.com:19302"] }], relay_only: false, has_turn: false };
+}
 
-  const connLabel = iceCfg.relay_only ? "Relay connection" : "Direct peer";
-  if (connText) connText.textContent = connLabel;
-  if (discreetConnEl) discreetConnEl.textContent = connLabel;
-  if (connBadge) connBadge.classList.toggle("badge--accent", Boolean(iceCfg.relay_only));
+async function triggerIceRestart(reason = "network_drop") {
+  if (!activeCall || activeCall.outcome !== "active" || !peerConn || isEnding) return;
+  if (!navigator.onLine) {
+    isReconnecting = true;
+    setConnVisualState({
+      mode: "reconnecting",
+      noteText: "Offline — waiting to reconnect call…",
+      loading: true,
+    });
+    return;
+  }
+  const now = Date.now();
+  if (now - lastIceRestartAt < 3000) return;
+  if (iceRestartAttempts >= 4) {
+    setConnVisualState({
+      mode: "reconnecting",
+      badgeText: "Weak signal",
+      noteText: "Network unstable — tap End if call does not recover.",
+      loading: true,
+    });
+    return;
+  }
+  lastIceRestartAt = now;
+  iceRestartAttempts += 1;
+  isReconnecting = true;
+  if (remoteSubEl) remoteSubEl.textContent = "Reconnecting…";
+  setConnVisualState({
+    mode: "reconnecting",
+    noteText: "Reconnecting call…",
+    loading: true,
+  });
+
+  const isCaller = activeCall.caller_account_id === convState?.self?.id;
+  if (!isCaller) {
+    // Callee asks caller to issue the single ICE-restart offer so there is zero SDP glare.
+    await sendSignal(activeCall.call_id, "media_state", { want_ice_restart: true, reason }).catch(() => null);
+    return;
+  }
+
+  try {
+    const freshCfg = await fetchIceConfig();
+    if (typeof peerConn.setConfiguration === "function") {
+      try {
+        peerConn.setConfiguration({
+          iceServers: freshCfg.ice_servers || [],
+          iceTransportPolicy: freshCfg.relay_only ? "relay" : "all",
+        });
+      } catch (_cfgErr) {
+        // Ignore if browser rejects live TURN update and proceed with ICE restart.
+      }
+    }
+    const offer = await peerConn.createOffer({ iceRestart: true });
+    await peerConn.setLocalDescription(offer);
+    localFp = extractSdpFingerprint(offer.sdp);
+    const fpSig = localFp ? await signCallData(`${activeCall.call_id}|${localFp}`) : "";
+    await sendSignal(activeCall.call_id, "renegotiate", {
+      sdp: peerConn.localDescription,
+      fp_sig: fpSig,
+    });
+  } catch (_err) {
+    // Next poll / timer retry handles transient network outages.
+  }
+}
+
+async function createPeerConnection(callId) {
+  const iceCfg = await fetchIceConfig();
+
+  iceBaseLabel = iceCfg.relay_only ? "Relay connection" : "Direct peer";
+  if (discreetConnEl) discreetConnEl.textContent = iceBaseLabel;
+  setConnVisualState({
+    mode: activeCall?.outcome === "active" ? "connecting" : "normal",
+    badgeText: iceBaseLabel,
+    loading: activeCall?.outcome === "active",
+  });
 
   const pc = new RTCPeerConnection({
     iceServers: iceCfg.ice_servers || [],
@@ -462,17 +688,54 @@ async function createPeerConnection(callId) {
     }
   });
 
-  pc.addEventListener("connectionstatechange", () => {
-    const st = pc.connectionState;
+  const markConnectionHealthy = () => {
+    clearReconnectTimers();
+    isReconnecting = false;
+    hasEverConnected = true;
+    iceRestartAttempts = 0;
+    if (remoteSubEl) remoteSubEl.textContent = isCamOn ? "Connected" : "Camera is off";
+    setConnVisualState({ mode: isLowNetwork ? "weak" : "normal" });
+    startQualityMonitor();
+  };
+
+  const handleConnChange = () => {
+    if (!peerConn || !activeCall) return;
+    const st = peerConn.connectionState;
+    const iceSt = peerConn.iceConnectionState;
     if (st === "connected") {
-      if (remoteSubEl) remoteSubEl.textContent = isCamOn ? "Connected" : "Camera is off";
-      setStatusNote(sigWarningMsg);
-    } else if (st === "disconnected") {
-      setStatusNote("Connection interrupted. Trying to reconnect…");
-    } else if (st === "failed") {
-      setStatusNote("Call connection failed on this network.");
+      markConnectionHealthy();
+    } else if (st === "connecting" || iceSt === "checking") {
+      if (hasEverConnected) {
+        isReconnecting = true;
+        if (remoteSubEl) remoteSubEl.textContent = "Reconnecting…";
+        setConnVisualState({ mode: "reconnecting", noteText: "Reconnecting call…", loading: true });
+      } else {
+        setConnVisualState({ mode: "connecting", loading: true });
+      }
+    } else if (st === "disconnected" || iceSt === "disconnected") {
+      isReconnecting = true;
+      if (remoteSubEl) remoteSubEl.textContent = "Reconnecting…";
+      setConnVisualState({
+        mode: "reconnecting",
+        noteText: "Connection interrupted — reconnecting…",
+        loading: true,
+      });
+      if (!iceRestartTimer) {
+        iceRestartTimer = setTimeout(() => {
+          iceRestartTimer = null;
+          if (peerConn && (peerConn.connectionState === "disconnected" || peerConn.iceConnectionState === "disconnected")) {
+            triggerIceRestart("ice_disconnected");
+          }
+        }, 1800);
+      }
+    } else if (st === "failed" || iceSt === "failed") {
+      clearReconnectTimers();
+      isReconnecting = true;
+      triggerIceRestart("ice_failed");
     }
-  });
+  };
+  pc.addEventListener("connectionstatechange", handleConnChange);
+  pc.addEventListener("iceconnectionstatechange", handleConnChange);
 
   if (localStream) {
     for (const track of localStream.getTracks()) {
@@ -536,6 +799,12 @@ async function handleOfferSignal(sig) {
   const fpSig = localFp ? await signCallData(`${activeCall.call_id}|${localFp}`) : "";
   await updateSasIfReady();
   await sendSignal(activeCall.call_id, "answer", { sdp: peerConn.localDescription, fp_sig: fpSig });
+  if (peerConn.connectionState === "connected") {
+    isReconnecting = false;
+    iceRestartAttempts = 0;
+    if (remoteSubEl) remoteSubEl.textContent = isCamOn ? "Connected" : "Camera is off";
+    setConnVisualState({ mode: isLowNetwork ? "weak" : "normal" });
+  }
 }
 
 async function handleAnswerSignal(sig) {
@@ -559,6 +828,12 @@ async function handleAnswerSignal(sig) {
     await peerConn.addIceCandidate(new RTCIceCandidate(cand)).catch(() => null);
   }
   iceQueue = [];
+  if (peerConn.connectionState === "connected") {
+    isReconnecting = false;
+    iceRestartAttempts = 0;
+    if (remoteSubEl) remoteSubEl.textContent = isCamOn ? "Connected" : "Camera is off";
+    setConnVisualState({ mode: isLowNetwork ? "weak" : "normal" });
+  }
 }
 
 async function startOutgoingCall(callKind) {
@@ -606,12 +881,13 @@ async function acceptIncomingCall() {
     if (overlayName) overlayName.textContent = label;
     if (miniName) miniName.textContent = label;
     if (remoteLabelEl) remoteLabelEl.textContent = label;
-    if (remoteSubEl) remoteSubEl.textContent = "Connecting…";
+    if (remoteSubEl) remoteSubEl.textContent = "Answered · Connecting…";
     await syncDiscreetFromPrefs();
     isMinimized = false;
     showOverlayOrMini();
     startCallClock(activeCall.answered_at);
     await createPeerConnection(activeCall.call_id);
+    setConnVisualState({ mode: "connecting", loading: true });
     await pollPendingSignals();
   } catch (err) {
     await endCurrentCall("failed");
@@ -643,17 +919,26 @@ async function processSignal(sig) {
   if (sig.seq && sig.seq > signalCursor) signalCursor = sig.seq;
   if (!activeCall || sig.call_id !== activeCall.call_id) return;
 
-  if (sig.kind === "accept") {
+  if (sig.kind === "ringing") {
+    if (activeCall.outcome === "ringing" && activeCall.caller_account_id === convState?.self?.id) {
+      if (remoteSubEl) remoteSubEl.textContent = "Ringing…";
+    }
+  } else if (sig.kind === "accept") {
     activeCall.outcome = "active";
     activeCall.callee_device_id = sig.callee_device_id;
     startCallClock();
-    if (remoteSubEl) remoteSubEl.textContent = "Connecting…";
+    if (remoteSubEl) remoteSubEl.textContent = "Answered · Connecting…";
+    setConnVisualState({ mode: "connecting", loading: true });
     if (!peerConn) await createPeerConnection(activeCall.call_id);
     const offer = await peerConn.createOffer();
     await peerConn.setLocalDescription(offer);
     localFp = extractSdpFingerprint(offer.sdp);
     const fpSig = localFp ? await signCallData(`${activeCall.call_id}|${localFp}`) : "";
     await sendSignal(activeCall.call_id, "offer", { sdp: peerConn.localDescription, fp_sig: fpSig });
+  } else if (sig.kind === "media_state") {
+    if (sig.payload?.want_ice_restart && activeCall.caller_account_id === convState?.self?.id) {
+      await triggerIceRestart("peer_request");
+    }
   } else if (sig.kind === "offer" || sig.kind === "renegotiate") {
     await handleOfferSignal(sig);
   } else if (sig.kind === "answer") {
@@ -676,7 +961,21 @@ async function pollPendingSignals() {
   try {
     const resp = await fetch(`/v1/calls/pending?after=${signalCursor}`);
     syncRotatedCsrf(resp);
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      if (resp.status >= 500 && activeCall && activeCall.outcome === "active") {
+        signalPollFailCount += 1;
+        if (signalPollFailCount >= 2) {
+          setConnVisualState({ mode: "reconnecting", noteText: "Reconnecting to server…", loading: true });
+        }
+      }
+      return;
+    }
+    if (signalPollFailCount > 0) {
+      signalPollFailCount = 0;
+      if (activeCall && peerConn?.connectionState === "connected" && !isReconnecting) {
+        setConnVisualState({ mode: isLowNetwork ? "weak" : "normal" });
+      }
+    }
     const data = await resp.json();
     if (typeof data.next_seq === "number" && data.next_seq > signalCursor) {
       signalCursor = data.next_seq;
@@ -701,6 +1000,7 @@ async function pollPendingSignals() {
               : `Incoming call from ${label}`;
         }
         incomingBanner?.classList.remove("is-hidden");
+        sendSignal(srvCall.call_id, "ringing", { device_id: convState.self.device_id }).catch(() => null);
         const prefs = await loadPrefs();
         if (prefs.notifSound && "vibrate" in navigator) {
           navigator.vibrate([120, 80, 120]);
@@ -727,7 +1027,16 @@ async function pollPendingSignals() {
       await processSignal(sig);
     }
   } catch (_e) {
-    // Offline handled cleanly by chat banner.
+    if (activeCall && activeCall.outcome === "active") {
+      signalPollFailCount += 1;
+      if (signalPollFailCount >= 2) {
+        setConnVisualState({
+          mode: "reconnecting",
+          noteText: navigator.onLine ? "Weak signal — reconnecting…" : "Offline — waiting to reconnect…",
+          loading: true,
+        });
+      }
+    }
   }
 }
 
@@ -892,6 +1201,26 @@ function initCallControls() {
 
   window.addEventListener("duet:call-wakeup", () => {
     pollPendingSignals();
+  });
+
+  window.addEventListener("offline", () => {
+    if (activeCall && activeCall.outcome === "active") {
+      isReconnecting = true;
+      if (remoteSubEl) remoteSubEl.textContent = "Reconnecting…";
+      setConnVisualState({
+        mode: "reconnecting",
+        noteText: "Offline — waiting to reconnect call…",
+        loading: true,
+      });
+    }
+  });
+
+  window.addEventListener("online", () => {
+    if (!convState) return;
+    pollPendingSignals();
+    if (activeCall && activeCall.outcome === "active") {
+      triggerIceRestart("network_online");
+    }
   });
 
   window.addEventListener("pagehide", () => {

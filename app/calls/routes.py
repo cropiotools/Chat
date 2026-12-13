@@ -31,7 +31,7 @@ calls_bp = Blueprint("calls", __name__)
 _RING_TIMEOUT_SECONDS = 60
 _SIGNAL_TTL_SECONDS = 120.0
 _ALLOWED_CALL_KINDS = frozenset({"audio", "video"})
-_ALLOWED_SIGNAL_KINDS = frozenset({"offer", "answer", "ice", "renegotiate", "media_state"})
+_ALLOWED_SIGNAL_KINDS = frozenset({"offer", "answer", "ice", "renegotiate", "media_state", "ringing"})
 _ALLOWED_END_REASONS = frozenset({"ended", "declined", "missed", "failed"})
 
 # ponytail: in-process ephemeral signaling buffer (single-worker Waitress; multi-worker uses Redis).

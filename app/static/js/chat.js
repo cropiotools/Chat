@@ -133,6 +133,9 @@ let lastTypingSentAt = 0;
 let typingStopTimer = null;
 let activeLightboxAtt = null;
 let isFetchingMessages = false;
+let isNetworkOffline = false;
+let sseErrorCount = 0;
+let netBannerTimer = null;
 let initialSyncDone = false;
 let unreadCount = 0;
 let audioCtx = null;
@@ -677,13 +680,23 @@ function syncRotatedCsrf(resp) {
   if (shell && next) shell.dataset.csrf = next;
 }
 
-function showBanner(text, kind = "warn") {
+function showBanner(text, kind = "warn", opts = null) {
   if (!bannerSlot) return;
+  if (netBannerTimer) {
+    clearTimeout(netBannerTimer);
+    netBannerTimer = null;
+  }
   bannerSlot.textContent = "";
   if (!text) return;
   const p = document.createElement("p");
   p.className = `banner banner--${kind}`;
   p.setAttribute("role", kind === "warn" ? "alert" : "status");
+  if (opts && opts.loading) {
+    const sp = document.createElement("span");
+    sp.className = "spinner spinner--sm";
+    sp.setAttribute("aria-hidden", "true");
+    p.appendChild(sp);
+  }
   const body = document.createElement("span");
   body.className = "banner__body";
   const title = document.createElement("span");
@@ -692,6 +705,30 @@ function showBanner(text, kind = "warn") {
   body.appendChild(title);
   p.appendChild(body);
   bannerSlot.appendChild(p);
+}
+
+function markNetworkDown(msg = null) {
+  isNetworkOffline = true;
+  const text =
+    msg ||
+    (navigator.onLine
+      ? "Weak network — reconnecting…"
+      : "Offline — waiting to reconnect…");
+  showBanner(text, navigator.onLine ? "muted" : "warn", { loading: true });
+}
+
+function markNetworkRecovered() {
+  if (!isNetworkOffline && sseErrorCount === 0) return;
+  isNetworkOffline = false;
+  sseErrorCount = 0;
+  sendPresenceState(true);
+  showBanner("Back online — synced.", "accent");
+  netBannerTimer = setTimeout(() => {
+    netBannerTimer = null;
+    if (!isNetworkOffline && bannerSlot?.textContent?.includes("Back online")) {
+      showBanner("");
+    }
+  }, 2200);
 }
 
 function formatTime(isoStr) {
@@ -1453,16 +1490,16 @@ async function maybeSendReadReceipt() {
   }
 }
 
-function sendPresenceOffline() {
+function sendPresenceState(online) {
   try {
     fetch("/v1/presence", {
       method: "POST",
-      keepalive: true,
+      keepalive: !online,
       headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
-      body: JSON.stringify({ online: false }),
+      body: JSON.stringify({ online: Boolean(online) }),
     }).catch(() => null);
   } catch (_err) {
-    // Ignore unload errors.
+    // Ignore transient presence errors.
   }
 }
 
@@ -2329,8 +2366,12 @@ async function fetchNewMessages() {
       window.location.assign("/signin?state=expired");
       return;
     }
-    if (!r.ok) return;
+    if (!r.ok) {
+      if (r.status >= 500) markNetworkDown("Server reconnecting…");
+      return;
+    }
     const data = await r.json();
+    markNetworkRecovered();
     for (const env of data.messages || []) {
       lastCursor = Math.max(lastCursor, env.server_seq);
       try {
@@ -2478,7 +2519,7 @@ async function fetchNewMessages() {
       await syncHistoryToOwnDevices(false);
     }
   } catch (_netErr) {
-    showBanner("You are offline. Waiting to reconnect.", "muted");
+    markNetworkDown();
   } finally {
     isFetchingMessages = false;
   }
@@ -2651,19 +2692,36 @@ async function initChat() {
   processIncomingShareParams();
   syncHistoryToOwnDevices(false).catch(() => null);
 
+  window.addEventListener("offline", () => {
+    markNetworkDown("Offline — waiting to reconnect…");
+  });
+  window.addEventListener("online", () => {
+    markNetworkDown("Reconnecting…");
+    fetchNewMessages();
+    maybeSendReadReceipt();
+  });
+
   let sseLive = false;
   if ("EventSource" in window) {
     try {
       const es = new EventSource("/v1/stream");
       window.addEventListener("pagehide", () => {
         es.close();
-        sendPresenceOffline();
+        sendPresenceState(false);
       });
       es.addEventListener("open", () => {
         sseLive = true;
+        if (isNetworkOffline || sseErrorCount > 0) {
+          markNetworkRecovered();
+          fetchNewMessages();
+        }
       });
       es.addEventListener("error", () => {
         sseLive = false;
+        sseErrorCount += 1;
+        if (!navigator.onLine || sseErrorCount >= 2) {
+          markNetworkDown();
+        }
       });
       es.addEventListener("update", (ev) => {
         try {
@@ -2693,7 +2751,7 @@ async function initChat() {
       sseLive = false;
     }
   } else {
-    window.addEventListener("pagehide", sendPresenceOffline);
+    window.addEventListener("pagehide", () => sendPresenceState(false));
   }
 
   window.addEventListener("duet:call-wakeup", () => {

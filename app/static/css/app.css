@@ -848,6 +848,10 @@ img, svg { display: inline-block; vertical-align: middle; }
   border-top-color: var(--accent);
   animation: spin 800ms linear infinite;
 }
+.spinner--sm {
+  width: 14px;
+  height: 14px;
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 .steps { display: flex; gap: var(--s-2); }
 .steps__bar { height: 4px; flex: 1; border-radius: 2px; background: var(--border); }
@@ -1554,6 +1558,9 @@ tr.row--hl { background: var(--accent-tint); }
   border-bottom: 1px solid var(--border);
   flex: none;
 }
+.callmini--warn {
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+}
 .callmini__meta {
   display: inline-flex;
   align-items: center;
@@ -1676,7 +1683,14 @@ tr.row--hl { background: var(--accent-tint); }
 .videopanel--hidden .icon { color: var(--muted); }
 .videopanel--hidden p { font-size: var(--fs-13); color: var(--muted); max-width: 30ch; }
 
-.callstatus { text-align: center; padding: 0 16px 8px; }
+.callstatus {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  padding: 0 16px 8px;
+}
 .callctrls {
   display: flex;
   justify-content: center;
