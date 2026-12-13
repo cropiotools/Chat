@@ -48,6 +48,26 @@ def create_app(config_override: dict | None = None) -> Flask:
     db.init_app(flask_app)
     migrate.init_app(flask_app, db)
     limiter.init_app(flask_app)
+    flask_app.extensions["ops_http_5xx_count"] = 0
+
+    from app.accounts import accounts_bp
+    from app.attachments import attachments_bp
+    from app.auth import auth_bp
+    from app.backups import backups_bp
+    from app.devices import devices_bp
+    from app.messages import messages_bp
+    from app.owner import owner_bp
+
+    flask_app.register_blueprint(auth_bp)
+    flask_app.register_blueprint(accounts_bp)
+    flask_app.register_blueprint(attachments_bp)
+    flask_app.register_blueprint(backups_bp)
+    flask_app.register_blueprint(devices_bp)
+    flask_app.register_blueprint(messages_bp)
+    flask_app.register_blueprint(owner_bp)
+
+    # Initialize Socket.IO after importing blueprints so @socketio.on decorators
+    # populate socketio.handlers instead of attaching only to the first server instance.
     allowed_origins = list(flask_app.config.get("ALLOWED_ORIGINS") or ())
     socketio.init_app(
         flask_app,
@@ -57,6 +77,10 @@ def create_app(config_override: dict | None = None) -> Flask:
 
     @flask_app.after_request
     def _security_headers(response):
+        if response.status_code >= 500:
+            flask_app.extensions["ops_http_5xx_count"] = (
+                int(flask_app.extensions.get("ops_http_5xx_count", 0)) + 1
+            )
         if request.path.endswith(".mjs"):
             response.headers["Content-Type"] = "text/javascript; charset=utf-8"
         return apply_security_headers(response)
@@ -82,22 +106,6 @@ def create_app(config_override: dict | None = None) -> Flask:
         if not flask_app.config.get("TESTING"):
             return uniform_404()
         return {"status": "ok"}, 200
-
-    from app.accounts import accounts_bp
-    from app.attachments import attachments_bp
-    from app.auth import auth_bp
-    from app.backups import backups_bp
-    from app.devices import devices_bp
-    from app.messages import messages_bp
-    from app.owner import owner_bp
-
-    flask_app.register_blueprint(auth_bp)
-    flask_app.register_blueprint(accounts_bp)
-    flask_app.register_blueprint(attachments_bp)
-    flask_app.register_blueprint(backups_bp)
-    flask_app.register_blueprint(devices_bp)
-    flask_app.register_blueprint(messages_bp)
-    flask_app.register_blueprint(owner_bp)
 
     register_cli(flask_app)
     return flask_app

@@ -45,7 +45,7 @@ Status values: Not started, In progress, Done, Verified, Blocked.
 | M-02 | Signed device lists and change warnings (FR-07) | 2 | Verified | `test_phase2_e2ee.py` | Monotonic version + Ed25519 signature |
 | M-03 | Prekeys and key bundles | 2 | Verified | `test_phase2_e2ee.py` | Signed prekeys + atomic OTPK pop |
 | M-04 | Name-based conversation, both sides | 2 | Verified | `test_phase2_e2ee.py` | Server-sourced `sender_display_name` |
-| M-05 | Delivery states and reconnect | 2 | Done | `POST /v1/receipts`, `/v1/realtime` | Socket.IO connect/reconnect test pending |
+| M-05 | Delivery states and reconnect | 2 | Verified | `test_phase4_lifecycle.py` (`test_delivery_read_watermarks_and_online_presence`), `test_phase5_hardening.py` (`test_m05_socketio_realtime_and_sse_stream_hardening`) | SSE `/v1/stream` + Socket.IO `/v1/realtime` Origin/gate/revocation & 3-state receipts verified |
 | M-06 | Fingerprint verification dialog | 2 | Verified | `test_phase2_e2ee.py`, Node `crypto.js` | Symmetric 40-digit BLAKE2b safety number (`S07`) |
 
 ## Phase 3: Device trust
@@ -76,26 +76,26 @@ Status values: Not started, In progress, Done, Verified, Blocked.
 ## UI
 | ID | Feature | Phase | Status | Test | Notes |
 | --- | --- | --- | --- | --- | --- |
-| U-01 | Responsive layout: desktop, tablet, mobile | 2 | Done | `app/static/css/app.css` | Needs `/review-ui` |
-| U-02 | Discreet mode (FR-18) | 2 | Done | `session_ui.js`, `chat.js` | Tap reveal 8s, blur on focus loss, neutral title; needs `/review-ui` |
-| U-03 | Panic key and idle lock | 2 | Done | `test_phase2_e2ee.py`, `session_ui.js` | Esc twice -> `/panic`, idle lock -> `/lock` |
-| U-04 | Light and dark themes | 2 | Done | `app.css`, `settings.js` | Needs `/review-ui` |
-| U-05 | Session timer and expiry handling | 1B | Done | `session_ui.js`, `/states/expired` | Countdown + 2m warning + 60s poll |
-| U-06 | Quiet content-free notifications (FR-12) | 4 | Done | `settings.html` | Toggle in S15; Web Push optional later |
+| U-01 | Responsive layout: desktop, tablet, mobile | 2 | Verified | Playwright `/review-ui` (390, 820, 1440 px, light & dark) | Zero horizontal overflow & `>=44px` targets verified |
+| U-02 | Discreet mode (FR-18) | 2 | Verified | `test_phase2_e2ee.py`, Playwright `/review-ui` (`S06`, `S15`) | Tap reveal 8s (`.veil`), blur on focus loss, neutral title; real iPhone manual check noted |
+| U-03 | Panic key and idle lock | 2 | Verified | `test_phase2_e2ee.py`, `test_phase5_hardening.py`, Playwright (`S08`, `S09`) | Esc twice -> `/panic`, idle lock -> `/lock`, zero product/person names verified |
+| U-04 | Light and dark themes | 2 | Verified | Playwright `/review-ui` (`light` & `dark`, `S15` toggle click) | Contrast `>=4.5:1` / `>=3:1` verified |
+| U-05 | Session timer and expiry handling | 1B | Verified | `test_login_gate.py`, Playwright (`S18-expired`) | Countdown + `touch_idle=False` on passive polls + expired state verified |
+| U-06 | Quiet content-free notifications (FR-12) | 4 | Done | `settings.html`, `sw.js` | OS Notification API & toggle built; remote Web Push VAPID server push optional later |
 | U-07 | Standalone restore with recovery key (S16b) and 'Use a recovery key instead' link on S02 (FR-10) | 4 | Verified | `test_phase4_lifecycle.py`, Node `crypto.js` | `/restore` (`S16b`) + link on `S02` |
 | U-08 | Rate-limit state on S02 and S03: 'Too many attempts. Try again in 5 minutes.' (FR-13) | 1 | Verified | `test_rate_limit_on_login_returns_generic_429` | Central 429 handler + live alert slot |
 | U-09 | Attachment error states on S06: too large, upload failed, failed verification (FR-09) | 4 | Verified | `test_phase4_lifecycle.py`, `chat.js` | 413/400/AEAD verification error UI (`G4`) |
 | U-10 | Disappearing-messages setting in S15 and clock badge in the S06 header (FR-16) | 4 | Verified | `test_phase4_lifecycle.py` | Migration `0002_disappearing_messages` (`G1`) |
-| U-11 | System states S18: session expired, device revoked, offline, key changed, error page, unsupported browser | 1 | Done | `test_phase2_e2ee.py` | `/states/<state>` + inline banners |
-| U-12 | Review scaffolding removed: no CSS-only state pickers, no demo data, no HOOK comments | 5 | Done | `app/templates/`, `app/static/` | Verified clean by inspection; needs `/review-ui` |
+| U-11 | System states S18: session expired, device revoked, offline, key changed, error page, unsupported browser | 1 | Verified | `test_phase2_e2ee.py`, Playwright `/review-ui` (`S18-*`) | All states rendered & verified at 390/820/1440 light & dark |
+| U-12 | Review scaffolding removed: no CSS-only state pickers, no demo data, no HOOK comments | 5 | Verified | Static scan + Playwright `/review-ui` | Clean; zero `HOOK:`, inline JS/CSS, or external CDNs |
 
 ## Hardening and launch
 | ID | Feature | Phase | Status | Test | Notes |
 | --- | --- | --- | --- | --- | --- |
-| H-01 | CSP, XSS and WebSocket review | 5 | Not started | | |
-| H-02 | Dependency audit and penetration test | 5 | Not started | | |
-| H-03 | Backup restore drill | 5 | Not started | | |
-| H-04 | Monitoring without content (FR-14) | 5 | Not started | | |
+| H-01 | CSP, XSS and WebSocket review | 5 | Verified | `test_phase5_hardening.py`, `test_login_gate.py`, static scan | Strict CSP, zero `innerHTML`/`eval`, Socket.IO `init_app` handler order fixed & tested |
+| H-02 | Dependency audit and penetration test | 5 | Verified | `pip-audit` (`0` CVEs), `bandit` (`0`), `test_phase5_hardening.py` | Automated audit clean; independent third-party human pen-test recommended before sensitive use |
+| H-03 | Backup restore drill | 5 | Verified | `test_phase5_hardening.py` (`test_h03_backup_restore_drill_e2e_and_tamper_rejection`) | PG backup + Node `crypto.js` 24-word restore, wrong-phrase & tamper rejection passed |
+| H-04 | Monitoring without content (FR-14) | 5 | Verified | `test_phase5_hardening.py` (`test_h04_content_free_ops_health_endpoint`) | Owner-only `GET /v1/ops/health` + `ops_http_5xx_count`, zero names/secrets/content |
 | H-05 | Residual-risk notice signed by the owner | 6 | Not started | | |
 
 ## Later

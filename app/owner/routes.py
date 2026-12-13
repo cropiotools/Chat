@@ -9,13 +9,13 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, g, jsonify, render_template
-from sqlalchemy import select
+from flask import Blueprint, current_app, g, jsonify, render_template
+from sqlalchemy import func, select, text
 
 from app.extensions import db
 from app.models.account import Account, Invitation
 from app.models.device import Device
-from app.models.messaging import ConversationMember
+from app.models.messaging import Attachment, BackupVersion, ConversationMember, MessageEnvelope
 from app.models.security import SecurityAuditEvent, Session
 from app.security.audit import log_audit_event
 from app.security.decorators import require_auth
@@ -254,3 +254,44 @@ def remove_or_reject_partner(account_id: uuid.UUID):
     )
     db.session.commit()
     return jsonify({"ok": True, "status": "removed"}), 200
+
+
+@owner_bp.get("/v1/ops/health")
+@require_auth(role="owner", touch_idle=False)
+def ops_health():
+    """FR-14 content-free operational monitoring endpoint for the approved owner."""
+    now = datetime.now(timezone.utc)
+    db_ok = bool(db.session.scalar(text("SELECT 1")))
+    approved_accounts = int(
+        db.session.scalar(select(func.count(Account.id)).where(Account.status == "approved")) or 0
+    )
+    pending_accounts = int(
+        db.session.scalar(select(func.count(Account.id)).where(Account.status == "pending")) or 0
+    )
+    trusted_devices = int(
+        db.session.scalar(select(func.count(Device.id)).where(Device.state == "trusted")) or 0
+    )
+    pending_devices = int(
+        db.session.scalar(select(func.count(Device.id)).where(Device.state == "pending")) or 0
+    )
+    active_sessions = int(
+        db.session.scalar(select(func.count(Session.id_hash)).where(Session.revoked_at.is_(None)))
+        or 0
+    )
+    envelope_count = int(db.session.scalar(select(func.count(MessageEnvelope.id))) or 0)
+    attachment_count = int(db.session.scalar(select(func.count(Attachment.id))) or 0)
+    backup_count = int(db.session.scalar(select(func.count(BackupVersion.id))) or 0)
+    return jsonify(
+        {
+            "ok": True,
+            "db_ok": db_ok,
+            "timestamp": now.isoformat(),
+            "accounts": {"approved": approved_accounts, "pending": pending_accounts},
+            "devices": {"trusted": trusted_devices, "pending": pending_devices},
+            "sessions_active": active_sessions,
+            "envelopes_queued": envelope_count,
+            "attachments_count": attachment_count,
+            "backups_count": backup_count,
+            "http_5xx_count": int(current_app.extensions.get("ops_http_5xx_count", 0)),
+        }
+    ), 200

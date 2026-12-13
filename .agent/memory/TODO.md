@@ -1,21 +1,20 @@
 # TODO
 
 ## Next (maximum 5, in order)
-1. Install Playwright Chromium (`.\venv\Scripts\playwright.exe install chromium`) and run `/review-ui` across 390, 820, 1440 px (light & dark) on `S01`–`S18` and `S16b` to promote screens from `Built` to `Verified`.
-2. Add Socket.IO `/v1/realtime` connect/Origin/disconnect test (`M-05`).
-3. Phase 5 hardening: CSP/XSS/WebSocket audit, load test, backup restore drill, and Phase 5 observability (`FR-14`).
-4. Owner confirms open decisions in `DECISIONS.md` (hosting/reverse proxy, final product name, owner-delete room behavior, generic vs specific name-taken message).
-5. Phase 6 Launch sign-off (and Phase 7 Calls `S19` only after Phase 6).
+1. Owner confirms open decisions in `DECISIONS.md` (custom domain/reverse proxy, final product name, owner-delete room behavior, generic vs specific name-taken message, defaults confirmation).
+2. Phase 6 Launch sign-off: production alert wiring (using `GET /v1/ops/health`), manual real-iPhone tap-reveal smoke test (`S06`), and residual-risk notice (`H-05`) sign-off.
+3. Phase 7 Calls (`C-01`, `FR-19`, `S19`) and/or Encrypted Voice Notes (mobile-data TURN strategy: free Cloudflare/Metered TURN vs `coturn` VPS — awaiting owner decision).
 
 ## Later
-- Phase 7: WebRTC two-person voice & video calls (`call_sessions`, TURN relay, `S19`).
+- Optional independent third-party human penetration test before sensitive production use.
+- Optional remote Web Push VAPID delivery (`U-06`).
 
 ## Questions waiting for the owner
 - Confirm pending defaults in `DECISIONS.md` (`libsodium-wrappers@0.8.4` choice, entry gate, Mode A+B recovery, 100 MB/receipts, session limits).
-- Hosting provider, region, domain, and reverse proxy (Caddy/Nginx).
+- Hosting provider/custom domain confirmation (`*.up.railway.app` vs neutral custom domain).
 - Product name (`Duet` vs final) and whether Hindi UI is needed.
 - What happens to the room when the owner deletes their account?
-- Office policy on personal devices/network and browser support matrix.
+- For Phase 7 Mobile Calling: Live Voice+Video Call (with Cloudflare/Metered free TURN) vs E2EE Walkie-Talkie Voice Notes vs both?
 
 ## Suggestions (not approved)
-(none yet)
+- Managed Cloudflare Calls TURN (`1 TB/month` free) or Metered.ca (`500 MB/month` free) for mobile data 4G/5G calling without needing a separate VPS.
