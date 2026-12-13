@@ -84,6 +84,7 @@ class Config:
 
     MAX_ATTACHMENT_BYTES = _env_int("MAX_ATTACHMENT_BYTES", 104_857_600)
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # API JSON / form request ceiling
+    SEND_FILE_MAX_AGE_DEFAULT = 0
     LEGACY_AUTH = _env_bool("LEGACY_AUTH", False)
 
     OBJECT_STORAGE_BUCKET = os.environ.get("OBJECT_STORAGE_BUCKET", "")
