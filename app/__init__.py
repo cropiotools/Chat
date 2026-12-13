@@ -54,6 +54,7 @@ def create_app(config_override: dict | None = None) -> Flask:
     from app.attachments import attachments_bp
     from app.auth import auth_bp
     from app.backups import backups_bp
+    from app.calls import calls_bp
     from app.devices import devices_bp
     from app.messages import messages_bp
     from app.owner import owner_bp
@@ -62,6 +63,7 @@ def create_app(config_override: dict | None = None) -> Flask:
     flask_app.register_blueprint(accounts_bp)
     flask_app.register_blueprint(attachments_bp)
     flask_app.register_blueprint(backups_bp)
+    flask_app.register_blueprint(calls_bp)
     flask_app.register_blueprint(devices_bp)
     flask_app.register_blueprint(messages_bp)
     flask_app.register_blueprint(owner_bp)

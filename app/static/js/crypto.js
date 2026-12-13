@@ -661,3 +661,34 @@ export async function decryptWithLocalKey(encryptedBlobB64) {
   return decryptJsonWithKey(fromB64u(state.localKey), encryptedBlobB64);
 }
 
+export async function signCallData(text) {
+  await sodium.ready;
+  const state = await ensureE2EEKeys();
+  const sig = sodium.crypto_sign_detached(
+    new TextEncoder().encode(String(text || "")),
+    fromB64u(state.identityPriv)
+  );
+  return toB64u(sig);
+}
+
+export async function verifyPeerCallSignature(pubIdentityKeyB64, text, sigB64) {
+  await sodium.ready;
+  try {
+    return sodium.crypto_sign_verify_detached(
+      fromB64u(sigB64),
+      new TextEncoder().encode(String(text || "")),
+      fromB64u(pubIdentityKeyB64)
+    );
+  } catch (_e) {
+    return false;
+  }
+}
+
+export async function computeCallSasCode(fpA, fpB) {
+  await sodium.ready;
+  const pair = [String(fpA || ""), String(fpB || "")].sort().join("|");
+  const digest = sodium.crypto_generichash(8, new TextEncoder().encode(`duet-call-sas-v1|${pair}`));
+  const val = ((digest[0] << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3]) >>> 0;
+  return String(val % 10000).padStart(4, "0");
+}
+

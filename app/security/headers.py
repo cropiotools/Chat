@@ -30,7 +30,8 @@ def apply_security_headers(response: Response) -> Response:
     response.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault(
-        "Permissions-Policy", "geolocation=(), payment=(), usb=()"
+        "Permissions-Policy",
+        "geolocation=(), payment=(), usb=(), camera=(self), microphone=(self), display-capture=(self)",
     )
     if request.is_secure:
         response.headers.setdefault(

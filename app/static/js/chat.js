@@ -2507,6 +2507,7 @@ async function initChat() {
     convState.self.id,
     convState.self.device_id
   );
+  window.dispatchEvent(new CustomEvent("duet:conv-ready", { detail: convState }));
   await checkPartnerTrust();
 
   const savedDeleted = (await idbGet("prefs", "deleted_keys")) || [];
@@ -2558,6 +2559,8 @@ async function initChat() {
               partnerReadSeq = Math.max(partnerReadSeq, rSeq);
               refreshSentTicks();
             }
+          } else if (payload.type === "call") {
+            window.dispatchEvent(new CustomEvent("duet:call-wakeup", { detail: payload }));
           } else {
             fetchNewMessages();
           }

@@ -172,3 +172,45 @@ class BackupVersion(db.Model):
         UniqueConstraint("account_id", "version", name="backup_versions_uq"),
         CheckConstraint("kind IN ('manual','vault')", name="backup_versions_kind_chk"),
     )
+
+
+class CallSession(db.Model):
+    """Phase 7 call metadata only — never stores SDP, ICE candidates, media, or IPs."""
+
+    __tablename__ = "call_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), primary_key=True, default=uuid.uuid4
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    caller_account_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    caller_device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    )
+    callee_device_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
+    )
+    call_kind: Mapped[str] = mapped_column(Text, nullable=False, default="audio")
+    outcome: Mapped[str] = mapped_column(Text, nullable=False, default="ringing")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("call_kind IN ('audio','video')", name="call_sessions_kind_chk"),
+        CheckConstraint(
+            "outcome IN ('ringing','active','ended','declined','missed','failed')",
+            name="call_sessions_outcome_chk",
+        ),
+        Index("call_sessions_conv_idx", "conversation_id", "started_at"),
+    )

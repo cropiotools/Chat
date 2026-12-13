@@ -172,6 +172,21 @@ CREATE TABLE security_audit_events (
   created_at       timestamptz NOT NULL DEFAULT now()
 );
 
+-- ---------- call metadata only: no SDP, ICE candidates, media, or IPs ----------
+CREATE TABLE call_sessions (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id   uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  caller_account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  caller_device_id  uuid NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  callee_device_id  uuid REFERENCES devices(id) ON DELETE SET NULL,
+  call_kind         text NOT NULL CHECK (call_kind IN ('audio','video')),
+  outcome           text NOT NULL DEFAULT 'ringing' CHECK (outcome IN ('ringing','active','ended','declined','missed','failed')),
+  started_at        timestamptz NOT NULL DEFAULT now(),
+  answered_at       timestamptz,
+  ended_at          timestamptz
+);
+CREATE INDEX call_sessions_conv_idx ON call_sessions (conversation_id, started_at DESC);
+
 -- ---------- least-privilege application role (run once as a superuser; set a strong password via your secret manager) ----------
 -- CREATE ROLE messenger_app LOGIN PASSWORD '<from-secret-manager>';
 -- GRANT USAGE ON SCHEMA public TO messenger_app;

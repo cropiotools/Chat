@@ -25,7 +25,7 @@ Only `/review-ui` may set Verified (render at 390, 820 and 1440 px, light and da
 | S16b | Restore with recovery key (standalone, signed out) | FR-10 | W5 | 4 | Template built | app/templates/auth/restore.html | Verified |
 | S17 | Export and delete | FR-15 | none | 4 | Design reviewed | app/templates/settings/export_delete.html | Verified |
 | S18 | System states | FR-03, FR-07, FR-08, FR-11 | W3, W4, W5, W6 | 1 to 3 | Design reviewed | app/templates/states/state.html | Verified |
-| S19 | Calls (incoming banner, in-call, discreet) | FR-19 | none | 7 | Design reviewed | app/templates/calls/call.html | Not started |
+| S19 | Calls (incoming banner, in-call, discreet) | FR-19 | none | 7 | Design reviewed | app/templates/chat/chat.html (`#call-overlay`, `#call-mini-bar`, `#call-incoming-banner`) | Verified |
 
 ## Extra states to design and build (gaps from the requirements mapping)
 | ID | State | Where | Requirement | Design status | Build status |

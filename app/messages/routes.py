@@ -136,6 +136,9 @@ class _ConvStreamState:
     receipt_read_seq: int = 0
     presence_seq: int = 0
     presence_actor_id: str = ""
+    call_seq: int = 0
+    call_actor_id: str = ""
+    call_id: str = ""
 
 
 _TYPING_LOCK = threading.Lock()
@@ -241,6 +244,7 @@ def _signal_conv(
     flag: bool = True,
     delivered_seq: int = 0,
     read_seq: int = 0,
+    call_id: str = "",
 ) -> None:
     key = str(conv_id)
     with _STREAM_COND:
@@ -252,11 +256,20 @@ def _signal_conv(
             st.receipt_actor_id = str(actor_account_id)
             st.receipt_delivered_seq = delivered_seq
             st.receipt_read_seq = read_seq
+        elif kind == "call":
+            st.call_seq += 1
+            st.call_actor_id = str(actor_account_id)
+            st.call_id = call_id
         else:
             st.typing_seq += 1
             st.typing_actor_id = str(actor_account_id)
             st.typing_flag = flag
         _STREAM_COND.notify_all()
+
+
+def signal_call_event(conv_id: uuid.UUID, actor_account_id: uuid.UUID, call_id: uuid.UUID | str) -> None:
+    """Wake SSE listeners immediately when a call signaling update occurs."""
+    _signal_conv(conv_id, "call", actor_account_id, call_id=str(call_id))
 
 
 @messages_bp.get("/v1/stream")
@@ -286,6 +299,7 @@ def stream_events():
             last_t = st.typing_seq
             last_r = st.receipt_seq
             last_p = st.presence_seq
+            last_c = st.call_seq
         try:
             yield ": connected\n\n"
             deadline = time.monotonic() + stream_ttl
@@ -297,6 +311,7 @@ def stream_events():
                         and st.typing_seq == last_t
                         and st.receipt_seq == last_r
                         and st.presence_seq == last_p
+                        and st.call_seq == last_c
                     ):
                         _STREAM_COND.wait(timeout=min(12.0, max(0.05, deadline - time.monotonic())))
                         st = _STREAM_STATE.setdefault(conv_key, _ConvStreamState())
@@ -323,6 +338,12 @@ def stream_events():
                             online_now = _is_account_online_locked(conv_key, st.presence_actor_id)
                             events_out.append(
                                 f"event: update\ndata: {json.dumps({'type': 'presence', 'online': online_now})}\n\n"
+                            )
+                    if st.call_seq > last_c:
+                        last_c = st.call_seq
+                        if st.call_actor_id != self_acc_id:
+                            events_out.append(
+                                f"event: update\ndata: {json.dumps({'type': 'call', 'call_id': st.call_id})}\n\n"
                             )
                 if events_out:
                     for chunk in events_out:

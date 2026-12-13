@@ -5,6 +5,7 @@ from app.models.device import Device, DeviceList, Prekey
 from app.models.messaging import (
     Attachment,
     BackupVersion,
+    CallSession,
     Conversation,
     ConversationMember,
     MessageEnvelope,
@@ -16,6 +17,7 @@ __all__ = [
     "AccountVault",
     "Attachment",
     "BackupVersion",
+    "CallSession",
     "Conversation",
     "ConversationMember",
     "Credential",

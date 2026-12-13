@@ -27,6 +27,12 @@
       </span>
     </div>
     <div class="topbar__end">
+      <button id="call-audio-btn" class="icon-btn" type="button" aria-label="Voice call" {% if not partner %}disabled{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+      </button>
+      <button id="call-video-btn" class="icon-btn" type="button" aria-label="Video call" {% if not partner %}disabled{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
+      </button>
       <button id="select-toggle-btn" class="btn btn--outline chatbar__verify" type="button" aria-pressed="false">
         <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Select</span>
       </button>
@@ -38,6 +44,33 @@
       </a>
     </div>
   </header>
+
+  <div id="call-incoming-banner" class="banner banner--accent is-hidden" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+    <span class="banner__body">
+      <span id="call-incoming-title" class="banner__title">Incoming call</span>
+      <span class="banner__sub">Microphone and camera stay off until you accept.</span>
+    </span>
+    <div class="row">
+      <button id="call-decline-btn" class="btn btn--outline" type="button">Decline</button>
+      <button id="call-accept-btn" class="btn btn--primary" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg><span>Accept</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="call-mini-bar" class="callmini is-hidden" role="region" aria-label="Active call bar">
+    <span id="call-mini-status" class="callmini__meta">
+      <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+      <span id="call-mini-name" class="callmini__name">{{ partner.display_name if partner else "Call" }}</span>
+      <span id="call-mini-timer" class="callmini__timer tnum">00:00</span>
+    </span>
+    <div class="callmini__actions">
+      <button id="call-mini-mic-btn" class="btn btn--outline callmini__btn" type="button" aria-label="Mute microphone">Mute</button>
+      <button id="call-expand-btn" class="btn btn--primary callmini__btn" type="button">Open call</button>
+      <button id="call-mini-end-btn" class="btn btn--danger-solid callmini__btn" type="button">End</button>
+    </div>
+  </div>
 
   <div id="notif-prompt" class="banner is-hidden" role="status">
     <span class="banner__body">
@@ -222,9 +255,87 @@
       </button>
     </div>
   </form>
+
+  <section id="call-overlay" class="calloverlay is-hidden" role="dialog" aria-modal="false" aria-label="In-call view">
+    <div class="callbar">
+      <span id="call-overlay-avatar" class="avatar avatar--alt" aria-hidden="true">{{ (partner.display_name[:1] if partner else "?") | upper }}</span>
+      <span id="call-overlay-name" class="callbar__name">{{ partner.display_name if partner else "Partner" }}</span>
+      <span id="call-conn-badge" class="badge badge--accent" title="Traffic encryption and relay status">
+        <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+        <span id="call-conn-text">Connecting…</span>
+      </span>
+      <span id="call-sas-badge" class="badge mono is-hidden" title="Compare this code aloud to confirm call security">Code ----</span>
+      <span id="call-timer" class="callbar__time tnum">00:00</span>
+      <div class="callbar__actions">
+        <button id="call-discreet-btn" class="btn btn--outline callbar__btn" type="button" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-eye-off"/></svg><span>Hide video</span>
+        </button>
+        <button id="call-minimize-btn" class="btn btn--outline callbar__btn" type="button" aria-label="Minimize call to chat">
+          <svg class="icon" aria-hidden="true"><use href="#i-minimize"/></svg><span>Chat</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="videopanel">
+      <video id="call-remote-video" class="callvideo is-hidden" autoplay playsinline></video>
+      <div id="call-remote-fallback" class="callfigure">
+        <span id="call-remote-xl-avatar" class="avatar avatar--xl" aria-hidden="true">{{ (partner.display_name[:1] if partner else "?") | upper }}</span>
+        <span id="call-remote-label" class="callfigure__name">{{ partner.display_name if partner else "Partner" }}</span>
+        <span id="call-remote-sub" class="callfigure__sub">Calling…</span>
+      </div>
+      <div id="call-discreet-cover" class="videopanel--hidden is-hidden">
+        <span class="s19-hidicon"><svg class="icon" aria-hidden="true"><use href="#i-eye-off"/></svg></span>
+        <p>Video is hidden while discreet mode is on. Audio continues as normal.</p>
+        <span class="badge badge--accent"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span id="call-discreet-conn">Relay connection</span></span>
+      </div>
+      <div id="call-self-pip" class="selfview">
+        <video id="call-local-video" class="selfview__video is-hidden" muted autoplay playsinline></video>
+        <div id="call-self-fallback" class="selfview__fallback">
+          <span class="avatar" aria-hidden="true">{{ account.display_name[:1] | upper }}</span>
+          <p>You · Camera off</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="call-status-note" class="callstatus fs-12 muted is-hidden" role="status" aria-live="polite"></div>
+
+    <div class="callctrls">
+      <div class="callbtn">
+        <button id="call-mic-btn" class="callbtn__btn" type="button" aria-label="Mute microphone" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg>
+        </button>
+        <span id="call-mic-lbl" class="callbtn__lbl">Mic on</span>
+      </div>
+      <div class="callbtn">
+        <button id="call-cam-btn" class="callbtn__btn" type="button" aria-label="Turn camera on" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-video-off"/></svg>
+        </button>
+        <span id="call-cam-lbl" class="callbtn__lbl">Camera off</span>
+      </div>
+      <div id="call-screen-wrap" class="callbtn">
+        <button id="call-screen-btn" class="callbtn__btn" type="button" aria-label="Share screen" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg>
+        </button>
+        <span id="call-screen-lbl" class="callbtn__lbl">Share screen</span>
+      </div>
+      <div id="call-flip-wrap" class="callbtn is-hidden">
+        <button id="call-flip-btn" class="callbtn__btn" type="button" aria-label="Switch camera">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+        </button>
+        <span class="callbtn__lbl">Flip camera</span>
+      </div>
+      <div class="callbtn callbtn--end">
+        <button id="call-end-btn" class="callbtn__btn" type="button" aria-label="End call">
+          <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+        </button>
+        <span id="call-end-lbl" class="callbtn__lbl">End call</span>
+      </div>
+    </div>
+  </section>
 </div>
 {% include "owner/_shell_end.html" %}
 {% endblock %}
 {% block scripts %}
 <script type="module" src="{{ url_for('static', filename='js/chat.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/call.js') }}"></script>
 {% endblock %}

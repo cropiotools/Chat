@@ -101,4 +101,4 @@ Status values: Not started, In progress, Done, Verified, Blocked.
 ## Later
 | ID | Feature | Phase | Status | Test | Notes |
 | --- | --- | --- | --- | --- | --- |
-| C-01 | Two-person voice and video calls (FR-19) | 7 | Not started | | |
+| C-01 | Two-person voice and video calls (FR-19) | 7 | Verified | `test_phase7_calls.py`, Node `crypto.js`, Playwright `ui_call_review` | `call_sessions` (`0006`), `/v1/calls/*` (HMAC TURN/Cloudflare/STUN), SSE signaling, Ed25519+SAS, screen share, discreet hide, minimize-to-chat bar |

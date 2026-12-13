@@ -89,6 +89,15 @@ class Config:
     OBJECT_STORAGE_BUCKET = os.environ.get("OBJECT_STORAGE_BUCKET", "")
     OBJECT_STORAGE_ENDPOINT = os.environ.get("OBJECT_STORAGE_ENDPOINT", "")
 
+    TURN_URL = os.environ.get("TURN_URL", "")
+    TURN_URLS = os.environ.get("TURN_URLS", "")
+    TURN_SHARED_SECRET = os.environ.get("TURN_SHARED_SECRET", "")
+    TURN_USERNAME = os.environ.get("TURN_USERNAME", "")
+    TURN_CREDENTIAL = os.environ.get("TURN_CREDENTIAL", "")
+    CF_TURN_KEY_ID = os.environ.get("CF_TURN_KEY_ID", "")
+    CF_TURN_API_TOKEN = os.environ.get("CF_TURN_API_TOKEN", "")
+    CALL_ICE_POLICY = os.environ.get("CALL_ICE_POLICY", "auto").strip().lower()
+
     @classmethod
     def load_from_env(cls, env_file: Path | None = None) -> type[Config]:
         """Load .env for non-production environments and validate required secrets."""
@@ -113,6 +122,14 @@ class Config:
             os.environ.get("ALLOWED_ORIGINS") or default_origin
         )
         cls.LEGACY_AUTH = _env_bool("LEGACY_AUTH", False)
+        cls.TURN_URL = os.environ.get("TURN_URL", "")
+        cls.TURN_URLS = os.environ.get("TURN_URLS", "")
+        cls.TURN_SHARED_SECRET = os.environ.get("TURN_SHARED_SECRET", "")
+        cls.TURN_USERNAME = os.environ.get("TURN_USERNAME", "")
+        cls.TURN_CREDENTIAL = os.environ.get("TURN_CREDENTIAL", "")
+        cls.CF_TURN_KEY_ID = os.environ.get("CF_TURN_KEY_ID", "")
+        cls.CF_TURN_API_TOKEN = os.environ.get("CF_TURN_API_TOKEN", "")
+        cls.CALL_ICE_POLICY = os.environ.get("CALL_ICE_POLICY", "auto").strip().lower()
         return cls
 
 
