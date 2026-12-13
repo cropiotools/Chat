@@ -987,6 +987,7 @@ img, svg { display: inline-block; vertical-align: middle; }
 .authcard--wide { max-width: 640px; }
 .authcard .btn--block { white-space: normal; text-align: center; }
 .authcard p.fs-13 > a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+.auth__links { display: contents; }
 .authtabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-control); padding: 4px; }
 .authtabs__link { display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 9px; font-size: var(--fs-13); font-weight: 600; color: var(--muted); text-decoration: none; }
 .authtabs__link:hover { text-decoration: none; color: var(--text); }
@@ -999,7 +1000,62 @@ img, svg { display: inline-block; vertical-align: middle; }
 @media (max-width: 900px) {
   .auth { grid-template-columns: minmax(0, 1fr); }
   .auth__panel { display: none; }
-  .auth__stage { justify-content: flex-start; padding: calc(20px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px)); gap: 14px; }
+  .auth__stage {
+    position: relative;
+    overflow: hidden;
+    justify-content: flex-start;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+    gap: 12px;
+  }
+  .authmob-bg {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 0;
+  }
+  .authmob-em {
+    position: absolute;
+    bottom: -48px;
+    font-size: 22px;
+    opacity: 0;
+    will-change: transform, opacity;
+    animation: authEmojiFloat 10s linear infinite;
+  }
+  .authmob-em--1  { left: 5%;  font-size: 20px; animation-duration: 9.5s;  animation-delay: -1.5s; }
+  .authmob-em--2  { left: 17%; font-size: 25px; animation-duration: 11.2s; animation-delay: -5.4s; }
+  .authmob-em--3  { left: 30%; font-size: 18px; animation-duration: 8.6s;  animation-delay: -3.1s; }
+  .authmob-em--4  { left: 45%; font-size: 22px; animation-duration: 12.0s; animation-delay: -7.8s; }
+  .authmob-em--5  { left: 58%; font-size: 24px; animation-duration: 10.4s; animation-delay: -2.2s; }
+  .authmob-em--6  { left: 72%; font-size: 19px; animation-duration: 9.2s;  animation-delay: -6.1s; }
+  .authmob-em--7  { left: 86%; font-size: 24px; animation-duration: 11.6s; animation-delay: -4.0s; }
+  .authmob-em--8  { left: 11%; font-size: 26px; animation-duration: 13.0s; animation-delay: -9.3s; }
+  .authmob-em--9  { left: 40%; font-size: 20px; animation-duration: 10.8s; animation-delay: -10.1s; }
+  .authmob-em--10 { left: 80%; font-size: 22px; animation-duration: 9.8s;  animation-delay: -8.2s; }
+  @keyframes authEmojiFloat {
+    0%   { transform: translateY(0) translateX(0) rotate(-6deg) scale(0.85); opacity: 0; }
+    12%  { opacity: 0.56; }
+    50%  { transform: translateY(-48dvh) translateX(12px) rotate(8deg) scale(1); opacity: 0.50; }
+    88%  { opacity: 0.44; }
+    100% { transform: translateY(-102dvh) translateX(-10px) rotate(-8deg) scale(0.9); opacity: 0; }
+  }
+  .authmob-hero,
+  .authcard,
+  .authmob-infos { position: relative; z-index: 1; }
+  .authcard,
+  .authmob-info {
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .auth__links {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin-top: -10px;
+  }
+  .auth__links > p { line-height: 1.2; margin: -5px 0; }
+  .authcard p.fs-13 > a { min-height: 44px; padding: 0; }
   .authmob-hero {
     width: 100%;
     max-width: 400px;
