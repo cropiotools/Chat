@@ -264,6 +264,35 @@ def test_call_lifecycle_ephemeral_signaling_and_zero_sdp_persistence(app):
     db.session.commit()
     assert pc.get("/v1/calls/pending", base_url="https://localhost:5000").status_code == 404
 
+    # Manifest share_target declares enctype cleanly without console warnings.
+    mf_r = oc.get("/manifest.webmanifest", base_url="https://localhost:5000")
+    assert mf_r.status_code == 200
+    assert mf_r.get_json()["share_target"]["enctype"] == "application/x-www-form-urlencoded"
+
+    # If the same caller device refreshes mid-active-call and dials again, zombie active call supersedes cleanly (no 409 lock).
+    z_call = CallSession(
+        conversation_id=row.conversation_id,
+        caller_account_id=row.caller_account_id,
+        caller_device_id=ctx["owner"]["dev_id"],
+        callee_device_id=ctx["partner"]["dev_id"],
+        call_kind="audio",
+        outcome="active",
+        started_at=datetime.now(timezone.utc),
+        answered_at=datetime.now(timezone.utc),
+    )
+    db.session.add(z_call)
+    db.session.commit()
+    z_id = z_call.id
+    reinvite = oc.post(
+        "/v1/calls/invite",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        json={"call_kind": "audio"},
+        base_url="https://localhost:5000",
+    )
+    assert reinvite.status_code == 201
+    db.session.expire_all()
+    assert db.session.get(CallSession, z_id).outcome == "ended"
+
 
 def test_call_sas_and_ed25519_fingerprint_signing_in_crypto_js():
     crypto_url = (ROOT_DIR / "app" / "static" / "js" / "crypto.js").as_uri()

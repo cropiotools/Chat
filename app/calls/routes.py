@@ -39,6 +39,12 @@ _ALLOWED_END_REASONS = frozenset({"ended", "declined", "missed", "failed"})
 _CALL_SIG_LOCK = threading.Lock()
 _CALL_SIG_SEQ = 0
 _CALL_SIGNALS: dict[str, deque[tuple[int, float, str, str | None, dict[str, Any]]]] = {}
+_CALL_LAST_ACTIVITY: dict[str, float] = {}
+
+
+def _touch_call_activity(call_id: uuid.UUID) -> None:
+    with _CALL_SIG_LOCK:
+        _CALL_LAST_ACTIVITY[str(call_id)] = time.monotonic()
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -113,7 +119,9 @@ def _collect_signals_for_device(
 
 def _clear_signals(call_id: uuid.UUID) -> None:
     with _CALL_SIG_LOCK:
-        _CALL_SIGNALS.pop(str(call_id), None)
+        cid = str(call_id)
+        _CALL_SIGNALS.pop(cid, None)
+        _CALL_LAST_ACTIVITY.pop(cid, None)
 
 
 def _clean_env_val(raw: str | None) -> str:
@@ -272,14 +280,22 @@ def _expire_stale_ringing(conv_id: uuid.UUID, now: datetime) -> None:
         select(CallSession).where(
             CallSession.conversation_id == conv_id,
             CallSession.outcome == "active",
-            CallSession.started_at < active_cutoff,
         )
     ).all()
+    now_mono = time.monotonic()
+    with _CALL_SIG_LOCK:
+        active_last_seen = {str(r.id): _CALL_LAST_ACTIVITY.get(str(r.id)) for r in stale_active}
+    closed_any_active = False
     for row in stale_active:
-        row.outcome = "ended"
-        row.ended_at = now
-        _clear_signals(row.id)
-    if stale_ring or stale_active:
+        seen_mono = active_last_seen.get(str(row.id))
+        is_idle_dead = seen_mono is not None and (now_mono - seen_mono) > 30.0
+        is_ancient = row.started_at < active_cutoff
+        if is_idle_dead or is_ancient:
+            row.outcome = "ended"
+            row.ended_at = now
+            _clear_signals(row.id)
+            closed_any_active = True
+    if stale_ring or closed_any_active:
         db.session.commit()
 
 
@@ -358,7 +374,17 @@ def invite_call():
         )
     )
     if live_call is not None:
-        return jsonify({"error": "Another call is already in progress."}), 409
+        same_device_active = (
+            live_call.outcome == "active"
+            and g.current_device.id in (live_call.caller_device_id, live_call.callee_device_id)
+        )
+        if same_device_active:
+            live_call.outcome = "ended"
+            live_call.ended_at = now
+            _clear_signals(live_call.id)
+            db.session.commit()
+        else:
+            return jsonify({"error": "Another call is already in progress."}), 409
 
     call = CallSession(
         conversation_id=conv.id,
@@ -389,6 +415,7 @@ def invite_call():
         sig_payload["signed_fingerprint"] = signed_fp
 
     _push_signal(call.id, partner.id, None, sig_payload)
+    _touch_call_activity(call.id)
     signal_call_event(conv.id, g.current_account.id, call.id)
     _emit_socket_call(partner.id, None, sig_payload)
 
@@ -445,6 +472,7 @@ def accept_call(call_id: uuid.UUID):
         sig_payload["signed_fingerprint"] = signed_fp
 
     _push_signal(call.id, call.caller_account_id, call.caller_device_id, sig_payload)
+    _touch_call_activity(call.id)
     signal_call_event(conv.id, g.current_account.id, call.id)
     _emit_socket_call(call.caller_account_id, call.caller_device_id, sig_payload)
 
@@ -492,6 +520,7 @@ def relay_call_signal(call_id: uuid.UUID):
         "payload": payload,
     }
     seq = _push_signal(call.id, partner.id, target_dev_id, sig_event)
+    _touch_call_activity(call.id)
     signal_call_event(conv.id, g.current_account.id, call.id)
     _emit_socket_call(partner.id, target_dev_id, {"seq": seq, **sig_event})
     return jsonify({"ok": True, "seq": seq}), 200
@@ -617,6 +646,8 @@ def pending_call_state():
     if call.outcome not in ("ringing", "active") and not is_recent_ended:
         return jsonify({"call": None, "signals": [], "next_seq": after}), 200
 
+    if call.outcome in ("ringing", "active"):
+        _touch_call_activity(call.id)
     signals, next_seq = _collect_signals_for_device(
         call.id, g.current_account.id, g.current_device.id, after
     )

@@ -449,6 +449,7 @@ def pwa_manifest():
         "share_target": {
             "action": "/chat",
             "method": "GET",
+            "enctype": "application/x-www-form-urlencoded",
             "params": {
                 "title": "share_title",
                 "text": "share_text",

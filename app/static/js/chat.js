@@ -2113,8 +2113,13 @@ function notifyIncomingMessage() {
     document.title = `(${unreadCount}) ${base}`;
   }
   playNotificationChime();
-  if (typeof navigator.vibrate === "function") {
-    navigator.vibrate([70, 40, 70]);
+  const canVibrate = !navigator.userActivation || navigator.userActivation.hasBeenActive || navigator.userActivation.isActive;
+  if (typeof navigator.vibrate === "function" && canVibrate) {
+    try {
+      navigator.vibrate([70, 40, 70]);
+    } catch (_vErr) {
+      // Ignore vibrate intervention before first tap.
+    }
   }
   if ("Notification" in window && Notification.permission === "granted") {
     const title = chatPrefs.neutralTitle ? "Update" : "Duet";

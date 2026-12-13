@@ -83,6 +83,7 @@ let isScreenSharing = false;
 let isMinimized = false;
 let isDiscreetCall = false;
 let facingMode = "user";
+let isStartingCall = false;
 let isEnding = false;
 let lastRingingPromptId = "";
 let sigWarningMsg = "";
@@ -899,7 +900,8 @@ async function handleAnswerSignal(sig) {
 }
 
 async function startOutgoingCall(callKind) {
-  if (!convState || !convState.partner || activeCall) return;
+  if (!convState || !convState.partner || activeCall || isStartingCall) return;
+  isStartingCall = true;
   try {
     setStatusNote("");
     await acquireMedia(callKind === "video");
@@ -930,6 +932,8 @@ async function startOutgoingCall(callKind) {
       cleanupCallState();
     }
     reportCallError(msg);
+  } finally {
+    isStartingCall = false;
   }
 }
 
@@ -1073,8 +1077,13 @@ async function pollPendingSignals() {
         incomingBanner?.classList.remove("is-hidden");
         sendSignal(srvCall.call_id, "ringing", { device_id: convState.self.device_id }).catch(() => null);
         const prefs = await safeLoadPrefs();
-        if (prefs.notifSound && "vibrate" in navigator) {
-          navigator.vibrate([120, 80, 120]);
+        const canVibrate = !navigator.userActivation || navigator.userActivation.hasBeenActive || navigator.userActivation.isActive;
+        if (prefs.notifSound && typeof navigator.vibrate === "function" && canVibrate) {
+          try {
+            navigator.vibrate([120, 80, 120]);
+          } catch (_vErr) {
+            // Ignore blocked vibrate before user gesture.
+          }
         }
       }
     } else if (srvCall.outcome === "active") {
