@@ -33,32 +33,7 @@
   </section>
 
   <section class="auth__stage">
-    <div class="authmob-bg only-mobile" aria-hidden="true">
-      <span class="authmob-em authmob-em--1">🔒</span>
-      <span class="authmob-em authmob-em--2">💬</span>
-      <span class="authmob-em authmob-em--3">✨</span>
-      <span class="authmob-em authmob-em--4">🛡️</span>
-      <span class="authmob-em authmob-em--5">🔐</span>
-      <span class="authmob-em authmob-em--6">🗝️</span>
-      <span class="authmob-em authmob-em--7">💌</span>
-      <span class="authmob-em authmob-em--8">🫧</span>
-      <span class="authmob-em authmob-em--9">📱</span>
-      <span class="authmob-em authmob-em--10">💚</span>
-    </div>
-
-    <div class="authmob-hero only-mobile">
-      <div class="authmob-hero__icon" aria-hidden="true">
-        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
-      </div>
-      <div class="authmob-hero__text">
-        <span class="authmob-hero__name">Duet</span>
-        <span class="authmob-hero__sub">Private encrypted room for two</span>
-      </div>
-      <span class="badge badge--accent authmob-hero__pill">
-        <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
-        <span>E2EE</span>
-      </span>
-    </div>
+    {% include "auth/_mobile_top.html" %}
 
     <h2 class="visually-hidden">Sign in</h2>
     <div class="authcard">
@@ -122,32 +97,7 @@
       </form>
     </div>
 
-    <div class="authmob-infos only-mobile" aria-label="Security highlights">
-      <details class="authmob-info">
-        <summary class="authmob-info__sum">
-          <span class="authmob-info__ico"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
-          <span class="authmob-info__label">End-to-end encrypted</span>
-          <svg class="icon authmob-info__chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
-        </summary>
-        <p class="authmob-info__desc">Messages, files, and voice/video calls stay encrypted on your device. Only you and your partner can read them.</p>
-      </details>
-      <details class="authmob-info">
-        <summary class="authmob-info__sum">
-          <span class="authmob-info__ico"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span>
-          <span class="authmob-info__label">Verified once, together</span>
-          <svg class="icon authmob-info__chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
-        </summary>
-        <p class="authmob-info__desc">Confirm each other&rsquo;s safety numbers and call verification codes in person for tamper-proof privacy.</p>
-      </details>
-      <details class="authmob-info">
-        <summary class="authmob-info__sum">
-          <span class="authmob-info__ico"><svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg></span>
-          <span class="authmob-info__label">Approved devices only</span>
-          <svg class="icon authmob-info__chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
-        </summary>
-        <p class="authmob-info__desc">Every new login needs your approval, sessions auto-lock when idle, and you can lock the room any time.</p>
-      </details>
-    </div>
+    {% include "auth/_mobile_infos.html" %}
   </section>
 </div>
 {% endblock %}
