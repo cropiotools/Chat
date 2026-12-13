@@ -264,9 +264,10 @@ def test_call_lifecycle_ephemeral_signaling_and_zero_sdp_persistence(app):
     db.session.commit()
     assert pc.get("/v1/calls/pending", base_url="https://localhost:5000").status_code == 404
 
-    # Manifest share_target declares enctype cleanly without console warnings.
+    # Manifest share_target declares enctype cleanly and starts at root '/' so expired PWAs land on signin cleanly.
     mf_r = oc.get("/manifest.webmanifest", base_url="https://localhost:5000")
     assert mf_r.status_code == 200
+    assert mf_r.get_json()["start_url"] == "/"
     assert mf_r.get_json()["share_target"]["enctype"] == "application/x-www-form-urlencoded"
 
     # If the same caller device refreshes mid-active-call and dials again, zombie active call supersedes cleanly (no 409 lock).

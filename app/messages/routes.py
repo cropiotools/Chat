@@ -422,7 +422,7 @@ def pwa_manifest():
     manifest = {
         "name": "Duet",
         "short_name": "Duet",
-        "start_url": "/chat",
+        "start_url": "/",
         "scope": "/",
         "display": "standalone",
         "background_color": "#F6F7F9",
