@@ -23,7 +23,8 @@
           <span id="chat-presence-text">Offline</span>
         </span>
         <span aria-hidden="true"> · </span>
-        <span>Messages are encrypted on your device</span>
+        <span class="only-desktop">Messages are encrypted on your device</span>
+        <span class="only-mobile">Encrypted</span>
       </span>
     </div>
     <div class="topbar__end">
@@ -33,18 +34,23 @@
       <button id="call-video-btn" class="icon-btn" type="button" aria-label="Video call" {% if not partner %}disabled{% endif %}>
         <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
       </button>
-      <button id="call-history-btn" class="icon-btn" type="button" aria-label="Call history">
-        <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+      <div id="chat-more-menu" class="chatbar__menu">
+        <button id="call-history-btn" class="icon-btn chatbar__menuitem" type="button" aria-label="Call history">
+          <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span class="only-mobile">Call history</span>
+        </button>
+        <button id="select-toggle-btn" class="btn btn--outline chatbar__verify chatbar__menuitem" type="button" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Select</span>
+        </button>
+        <button id="clear-chat-btn" class="btn btn--outline chatbar__verify chatbar__menuitem" type="button" aria-haspopup="dialog">
+          <svg class="icon only-mobile" aria-hidden="true"><use href="#i-x"/></svg><span>Clear chat</span>
+        </button>
+        <a class="btn btn--outline chatbar__verify chatbar__menuitem" href="/verify">
+          <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Verify</span>
+        </a>
+      </div>
+      <button id="chat-more-btn" class="icon-btn only-mobile" type="button" aria-label="More chat options" aria-expanded="false" aria-controls="chat-more-menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
       </button>
-      <button id="select-toggle-btn" class="btn btn--outline chatbar__verify" type="button" aria-pressed="false">
-        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Select</span>
-      </button>
-      <button id="clear-chat-btn" class="btn btn--outline chatbar__verify" type="button" aria-haspopup="dialog">
-        <span>Clear</span>
-      </button>
-      <a class="btn btn--outline chatbar__verify" href="/verify">
-        <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Verify
-      </a>
     </div>
   </header>
 

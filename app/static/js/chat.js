@@ -33,6 +33,8 @@ const replyChip = document.getElementById("reply-chip");
 const replyLabel = document.getElementById("reply-label");
 const replySnippet = document.getElementById("reply-snippet");
 const replyCancelBtn = document.getElementById("reply-cancel");
+const chatMoreBtn = document.getElementById("chat-more-btn");
+const chatMoreMenu = document.getElementById("chat-more-menu");
 const verifyBadge = document.getElementById("verify-badge");
 const bannerSlot = document.getElementById("chat-banner");
 const notifPrompt = document.getElementById("notif-prompt");
@@ -2915,6 +2917,29 @@ if (formEl && inputEl) {
   });
 }
 
+function closeChatMoreMenu() {
+  if (!chatMoreMenu) return;
+  chatMoreMenu.classList.remove("is-open");
+  chatMoreBtn?.setAttribute("aria-expanded", "false");
+}
+
+chatMoreBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const next = !chatMoreMenu?.classList.contains("is-open");
+  chatMoreMenu?.classList.toggle("is-open", Boolean(next));
+  chatMoreBtn.setAttribute("aria-expanded", String(Boolean(next)));
+});
+
+chatMoreMenu?.addEventListener("click", () => {
+  closeChatMoreMenu();
+});
+
+document.addEventListener("click", (e) => {
+  if (chatMoreMenu?.classList.contains("is-open") && !e.target.closest("#chat-more-menu") && !e.target.closest("#chat-more-btn")) {
+    closeChatMoreMenu();
+  }
+});
+
 replyCancelBtn?.addEventListener("click", clearReplySelection);
 editCancelBtn?.addEventListener("click", () => clearEditMode(true));
 jumpNewBtnEl?.addEventListener("click", () => {
@@ -3030,6 +3055,7 @@ linkGuardOpenBtn?.addEventListener("click", () => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    closeChatMoreMenu();
     if (lightboxEl && !lightboxEl.classList.contains("is-hidden")) closeLightbox();
     if (msgActionModalEl && !msgActionModalEl.classList.contains("is-hidden")) {
       closeMessageActionSheet();
