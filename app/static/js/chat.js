@@ -1512,6 +1512,41 @@ function formatCallDurationClock(secsTotal) {
   return `${m}:${r}`;
 }
 
+function insertThreadNodeByTs(msg, isOwnSender = false) {
+  if (!threadEl) return null;
+  const emptyVisible = emptyEl && !emptyEl.classList.contains("is-hidden");
+  const wasNearBottom = !initialSyncDone || emptyVisible || isNearBottom(90);
+  const prevScrollTop = threadEl.scrollTop;
+  const prevScrollHeight = threadEl.scrollHeight;
+  const myTs = Number(msg.dataset.ts || 0);
+  const afterNode = Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)")).find(
+    (el) => Number(el.dataset.ts || 0) > myTs
+  );
+  if (afterNode) {
+    threadEl.insertBefore(msg, afterNode);
+  } else if (typingEl && typingEl.parentElement === threadEl) {
+    threadEl.insertBefore(msg, typingEl);
+  } else {
+    threadEl.appendChild(msg);
+  }
+  updateEmptyState();
+  return { wasNearBottom, prevScrollTop, prevScrollHeight, afterNode };
+}
+
+function finalizeThreadInsertScroll(pos, isOwnSender = false) {
+  if (!pos || !threadEl) return;
+  if (!initialSyncDone || pos.wasNearBottom || isOwnSender) {
+    threadEl.scrollTop = threadEl.scrollHeight;
+    unseenWhileScrolledUp = 0;
+  } else if (pos.afterNode) {
+    // Preserve reading position when older items are interleaved above viewport.
+    threadEl.scrollTop = pos.prevScrollTop + (threadEl.scrollHeight - pos.prevScrollHeight);
+  } else {
+    unseenWhileScrolledUp += 1;
+  }
+  updateJumpNewBtn();
+}
+
 function renderMessage(item) {
   if (!threadEl || !item.idempotency_key) return;
   if (seenIds.has(item.idempotency_key) || deletedKeys.has(item.idempotency_key)) return;
@@ -1531,7 +1566,7 @@ function renderMessage(item) {
     const msg = document.createElement("div");
     msg.className = "msg msg--call";
     msg.dataset.msgKey = item.idempotency_key;
-    msg.dataset.ts = String(new Date(cl.ended_at || cl.started_at || item.sent_at || 0).getTime() || 0);
+    msg.dataset.ts = String(new Date(cl.started_at || cl.ended_at || item.sent_at || 0).getTime() || 0);
 
     const bubble = document.createElement("div");
     bubble.className = `bubble bubble--call${isMissedOrDeclined ? " bubble--call-missed" : ""}`;
@@ -1585,13 +1620,8 @@ function renderMessage(item) {
     bubble.append(svg, textCol);
     msg.appendChild(bubble);
 
-    const emptyVisible = emptyEl && !emptyEl.classList.contains("is-hidden");
-    const wasNearBottom = !initialSyncDone || emptyVisible || isNearBottom();
-    if (emptyEl) emptyEl.classList.add("is-hidden");
-    threadEl.appendChild(msg);
-    if (wasNearBottom) {
-      threadEl.scrollTop = threadEl.scrollHeight;
-    }
+    const insertPos = insertThreadNodeByTs(msg, isOutgoing);
+    finalizeThreadInsertScroll(insertPos, isOutgoing);
     return;
   }
 
@@ -2015,33 +2045,9 @@ function renderMessage(item) {
 
   msg.append(sender, bubble, reactionsEl, meta);
   renderReactionsForNode(msg, item);
-  const wasNearBottom = isNearBottom(90);
-  const prevScrollTop = threadEl.scrollTop;
-  const prevScrollHeight = threadEl.scrollHeight;
-  // Insert in timestamp order so synced history interleaves cleanly.
-  const myTs = Number(msg.dataset.ts || 0);
-  const afterNode = Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)")).find(
-    (el) => Number(el.dataset.ts || 0) > myTs
-  );
-  if (afterNode) {
-    threadEl.insertBefore(msg, afterNode);
-  } else if (typingEl && typingEl.parentElement === threadEl) {
-    threadEl.insertBefore(msg, typingEl);
-  } else {
-    threadEl.appendChild(msg);
-  }
-  updateEmptyState();
+  const insertPos = insertThreadNodeByTs(msg, isMe);
   refreshPinnedBar();
-  if (!initialSyncDone || wasNearBottom || isMe) {
-    threadEl.scrollTop = threadEl.scrollHeight;
-    unseenWhileScrolledUp = 0;
-  } else if (afterNode) {
-    // Preserve reading position when older messages are interleaved above viewport.
-    threadEl.scrollTop = prevScrollTop + (threadEl.scrollHeight - prevScrollHeight);
-  } else {
-    unseenWhileScrolledUp += 1;
-  }
-  updateJumpNewBtn();
+  finalizeThreadInsertScroll(insertPos, isMe);
 }
 
 function updateMessageMetaStatus(targetKey, statusText, isFailed = false) {
@@ -2464,7 +2470,7 @@ async function fetchNewMessages() {
             idempotency_key: env.idempotency_key,
             sender_account_id: env.sender_account_id,
             sender_display_name: env.sender_display_name,
-            sent_at: plain.sent_at || plain.call_log.ended_at || env.server_received_at,
+            sent_at: plain.call_log.started_at || plain.sent_at || plain.call_log.ended_at || env.server_received_at,
             call_log: plain.call_log,
           };
           renderMessage(clItem);
@@ -2778,7 +2784,7 @@ async function initChat() {
     const payload = {
       type: "call_log",
       call_log: cl,
-      sent_at: cl.ended_at || cl.started_at || new Date().toISOString(),
+      sent_at: cl.started_at || cl.ended_at || new Date().toISOString(),
     };
     const localItem = {
       conversation_id: convState.conversation_id,
