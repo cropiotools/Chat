@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from app.extensions import db, limiter, socketio
 from app.messages.routes import ensure_room_conversation, signal_call_event
+from app.models.account import Account
 from app.models.device import Device
 from app.models.messaging import CallSession, ConversationMember
 from app.security.audit import log_audit_event
@@ -278,6 +279,12 @@ def _emit_socket_call(account_id: uuid.UUID, device_id: uuid.UUID | None, payloa
         socketio.emit("call.signal", payload, namespace="/v1/realtime", to=f"device:{did}")
 
 
+def _call_duration_seconds(call: CallSession) -> int:
+    if call.answered_at is None or call.ended_at is None:
+        return 0
+    return max(0, int((_as_utc(call.ended_at) - _as_utc(call.answered_at)).total_seconds()))
+
+
 def _serialize_call(call: CallSession) -> dict[str, Any]:
     return {
         "call_id": str(call.id),
@@ -287,6 +294,7 @@ def _serialize_call(call: CallSession) -> dict[str, Any]:
         "callee_device_id": str(call.callee_device_id) if call.callee_device_id else None,
         "call_kind": call.call_kind,
         "outcome": call.outcome,
+        "duration_seconds": _call_duration_seconds(call),
         "started_at": _as_utc(call.started_at).isoformat(),
         "answered_at": _as_utc(call.answered_at).isoformat() if call.answered_at else None,
         "ended_at": _as_utc(call.ended_at).isoformat() if call.ended_at else None,
@@ -516,12 +524,51 @@ def end_call(call_id: uuid.UUID):
             "call_id": str(call.id),
             "outcome": final_outcome,
             "by_account_id": str(g.current_account.id),
+            "duration_seconds": _call_duration_seconds(call),
+            "started_at": _as_utc(call.started_at).isoformat(),
+            "answered_at": _as_utc(call.answered_at).isoformat() if call.answered_at else None,
+            "ended_at": _as_utc(call.ended_at).isoformat() if call.ended_at else None,
         }
         _push_signal(call.id, partner.id, None, end_event)
         signal_call_event(conv.id, g.current_account.id, call.id)
         _emit_socket_call(partner.id, None, end_event)
 
     return jsonify(_serialize_call(call)), 200
+
+
+@calls_bp.get("/v1/calls/history")
+@require_auth(require_trusted_device=True)
+def call_history():
+    """Return newest-first call metadata history (who called, kind, duration, timestamps)."""
+    conv, _partner = _require_conv_and_partner()
+    if conv is None:
+        return uniform_404()
+
+    now = datetime.now(timezone.utc)
+    _expire_stale_ringing(conv.id, now)
+
+    limit = min(max(int(request.args.get("limit", "50") or 50), 1), 100)
+    rows = db.session.scalars(
+        select(CallSession)
+        .where(CallSession.conversation_id == conv.id)
+        .order_by(CallSession.started_at.desc())
+        .limit(limit)
+    ).all()
+
+    account_ids = {r.caller_account_id for r in rows}
+    names_by_id: dict[uuid.UUID, str] = {}
+    if account_ids:
+        for acc in db.session.scalars(select(Account).where(Account.id.in_(account_ids))).all():
+            names_by_id[acc.id] = acc.display_name
+
+    items = []
+    for row in rows:
+        item = _serialize_call(row)
+        item["direction"] = "outgoing" if row.caller_account_id == g.current_account.id else "incoming"
+        item["caller_display_name"] = names_by_id.get(row.caller_account_id, "Account")
+        items.append(item)
+
+    return jsonify({"calls": items}), 200
 
 
 @calls_bp.get("/v1/calls/pending")

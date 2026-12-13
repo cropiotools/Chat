@@ -1,7 +1,7 @@
 # Project state
 
 Last updated: 2026-12-13
-Current phase: Phases 1A–5 & Phase 7 (E2EE Voice/Video/Screen-Share Calling + Simultaneous Mini-Bar Chat) complete & verified (`33/33` pytest + Playwright `/review-ui` + `bandit`); Phase 6 Launch sign-off deferred per owner decision.
+Current phase: Phases 1A–5 & Phase 7 (E2EE Voice/Video/Screen-Share Calling + Simultaneous Mini-Bar Chat + Call History) complete & verified (`34/34` pytest + two-browser Playwright WebRTC E2E + `bandit` + `pip-audit`); Phase 6 Launch sign-off deferred per owner decision.
 Branch: `main`
 
 ## Done
@@ -12,10 +12,11 @@ Branch: `main`
 - **Phase 5 (Hardening & UI Review):** Socket.IO `init_app` ordering fix, `GET /v1/ops/health` (`FR-14`), mobile CSS `390px` overflow & `>=44px` touch target fixes, Playwright `/review-ui` (`S01`–`S18`, `S16b`), `tests/test_phase5_hardening.py` (`M-05`, `H-01`–`H-04`).
 - **Phase 7 (Two-Person Calling `FR-19` / `C-01` / `S19`):**
   - `schema.sql` + `CallSession` model + reversible Alembic `0006_call_sessions` (`upgrade`/`downgrade`/`upgrade` verified on PG 18; metadata-only, zero SDP/ICE/IPs).
-  - `app/calls/routes.py`: `POST /v1/calls/turn-credentials` (Cloudflare Calls TURN, `coturn` HMAC-SHA1 `TURN_SHARED_SECRET`, static TURN, STUN auto-fallback; `relay_only` auto-enabled when TURN configured), `POST /v1/calls/invite`, `accept`, `signal`, `end`, `GET /v1/calls/pending` (`touch_idle=False`, ephemeral RAM signaling).
+  - `app/calls/routes.py`: `POST /v1/calls/turn-credentials` (Cloudflare Calls TURN, `coturn` HMAC-SHA1 `TURN_SHARED_SECRET`, static TURN, STUN auto-fallback; `relay_only` auto-enabled when TURN configured), `POST /v1/calls/invite`, `accept`, `signal`, `end`, `GET /v1/calls/pending` (`touch_idle=False`, ephemeral RAM signaling), and `GET /v1/calls/history` (metadata-only newest-first call records with caller name, direction, `duration_seconds`, and timestamps; zero SDP/ICE/IPs).
   - `Permissions-Policy` scoped to `camera=(self), microphone=(self), display-capture=(self)`.
-  - `S19` integrated into `chat.html` + `app/static/js/call.js` + `crypto.js`: silent incoming banner, WebRTC DTLS-SRTP media with Ed25519-signed fingerprints & 4-digit SAS code, mic mute, camera toggle/flip, screen sharing (`getDisplayMedia` + `replaceTrack`), discreet video shield, and **Minimize-to-Chat slim floating bar** for simultaneous calling + chatting.
-  - `tests/test_phase7_calls.py` + full `pytest` (`33/33` passed in `24.84s`), `bandit` (`0`), Playwright `/review-ui` (`S06`/`S19` `390/820/1440` light & dark -> `FINDINGS: []`).
+  - `S19` integrated into `chat.html` + `app/static/js/call.js` + `app/static/js/chat.js` + `crypto.js`: silent incoming banner, WebRTC DTLS-SRTP media with Ed25519-signed fingerprints & 4-digit SAS code, mic mute, camera toggle/flip, screen sharing (`getDisplayMedia` + `replaceTrack`), discreet video shield, **Minimize-to-Chat slim floating bar**, inline E2EE chat thread call-log cards (ended/declined/missed with duration, direction, timestamp), and `#call-history-modal` triggered via topbar `#call-history-btn`.
+  - Fixed fresh-device E2EE key sync race in `chat.js` (refresh `/v1/conversations/current` after `syncOwnKeysAndDeviceList` + retry once on stale peer identity key in `sendEncryptedPayload`).
+  - `tests/test_phase7_calls.py` + full `pytest` (`34/34` passed in `23.31s`), `bandit` (`0`), `pip-audit` (`0`), and live two-browser Playwright WebRTC + Call History E2E passed cleanly.
 
 ## In progress / Pending verification
 - Phase 6 Launch sign-off (`H-05` residual-risk notice + pending `DECISIONS.md` owner confirmations) deferred by owner for later.

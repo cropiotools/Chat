@@ -33,6 +33,9 @@
       <button id="call-video-btn" class="icon-btn" type="button" aria-label="Video call" {% if not partner %}disabled{% endif %}>
         <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
       </button>
+      <button id="call-history-btn" class="icon-btn" type="button" aria-label="Call history">
+        <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+      </button>
       <button id="select-toggle-btn" class="btn btn--outline chatbar__verify" type="button" aria-pressed="false">
         <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Select</span>
       </button>
@@ -255,6 +258,18 @@
       </button>
     </div>
   </form>
+
+  <div id="call-history-modal" class="lightbox is-hidden" role="dialog" aria-modal="true" aria-labelledby="call-history-title">
+    <div class="lightbox__backdrop" data-close-call-history="1"></div>
+    <div class="lightbox__panel callhist-panel">
+      <div class="lightbox__bar">
+        <h2 id="call-history-title" class="fs-15">Call history</h2>
+        <button id="call-history-close" class="btn btn--quiet fs-12" type="button">Close</button>
+      </div>
+      <div id="call-history-status" class="fs-13 muted" role="status" aria-live="polite"></div>
+      <ul id="call-history-list" class="list callhist-list"></ul>
+    </div>
+  </div>
 
   <section id="call-overlay" class="calloverlay is-hidden" role="dialog" aria-modal="false" aria-label="In-call view">
     <div class="callbar">

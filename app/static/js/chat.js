@@ -145,6 +145,7 @@ let pinnedCycleIndex = 0;
 let suppressClickUntil = 0;
 let unseenWhileScrolledUp = 0;
 const seenIds = new Set();
+const seenCallLogIds = new Set();
 const itemMap = new Map();
 const selectedKeys = new Set();
 const previewUrlCache = new Map();
@@ -1465,11 +1466,95 @@ function sendPresenceOffline() {
   }
 }
 
+function formatCallDurationClock(secsTotal) {
+  const s = Math.max(0, Number(secsTotal || 0));
+  const m = String(Math.floor(s / 60)).padStart(2, "0");
+  const r = String(s % 60).padStart(2, "0");
+  return `${m}:${r}`;
+}
+
 function renderMessage(item) {
   if (!threadEl || !item.idempotency_key) return;
   if (seenIds.has(item.idempotency_key) || deletedKeys.has(item.idempotency_key)) return;
+  if (item.call_log && item.call_log.call_id && seenCallLogIds.has(item.call_log.call_id)) return;
   seenIds.add(item.idempotency_key);
+  if (item.call_log && item.call_log.call_id) seenCallLogIds.add(item.call_log.call_id);
   itemMap.set(item.idempotency_key, item);
+
+  if (item.call_log) {
+    const cl = item.call_log;
+    const isOutgoing = Boolean(convState && cl.caller_account_id === convState.self.id);
+    const otherReal = convState?.partner?.display_name || item.sender_display_name || "Partner";
+    const who = resolveDisplayName(false, otherReal, chatPrefs);
+    const kindWord = cl.call_kind === "video" ? "Video call" : "Voice call";
+    const isMissedOrDeclined = cl.outcome === "missed" || cl.outcome === "declined" || cl.outcome === "failed";
+
+    const msg = document.createElement("div");
+    msg.className = "msg msg--call";
+    msg.dataset.msgKey = item.idempotency_key;
+    msg.dataset.ts = String(new Date(cl.ended_at || cl.started_at || item.sent_at || 0).getTime() || 0);
+
+    const bubble = document.createElement("div");
+    bubble.className = `bubble bubble--call${isMissedOrDeclined ? " bubble--call-missed" : ""}`;
+
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    const useEl = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    useEl.setAttribute("href", cl.call_kind === "video" ? "#i-video" : "#i-phone");
+    svg.appendChild(useEl);
+
+    const textCol = document.createElement("div");
+    textCol.className = "callcard__text veil";
+    textCol.tabIndex = 0;
+    let callHideTimer = null;
+    textCol.addEventListener("click", (e) => {
+      e.stopPropagation();
+      textCol.classList.add("is-revealed");
+      if (callHideTimer) clearTimeout(callHideTimer);
+      callHideTimer = setTimeout(() => textCol.classList.remove("is-revealed"), 8000);
+    });
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "callcard__title";
+    if (cl.outcome === "missed") {
+      titleEl.textContent = isOutgoing ? `Unanswered ${kindWord.toLowerCase()} to ${who}` : `Missed ${kindWord.toLowerCase()} from ${who}`;
+    } else if (cl.outcome === "declined") {
+      titleEl.textContent = isOutgoing ? `${who} declined ${kindWord.toLowerCase()}` : `Declined ${kindWord.toLowerCase()} from ${who}`;
+    } else if (cl.outcome === "failed") {
+      titleEl.textContent = `${kindWord} failed`;
+    } else {
+      titleEl.textContent = isOutgoing ? `Outgoing ${kindWord.toLowerCase()} to ${who}` : `Incoming ${kindWord.toLowerCase()} from ${who}`;
+    }
+
+    const metaEl = document.createElement("span");
+    metaEl.className = "callcard__meta";
+    const dt = new Date(cl.started_at || cl.ended_at || item.sent_at || Date.now());
+    const whenTxt = Number.isNaN(dt.getTime())
+      ? ""
+      : dt.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const durTxt = !isMissedOrDeclined
+      ? formatCallDurationClock(cl.duration_seconds)
+      : cl.outcome === "missed"
+        ? "Missed"
+        : cl.outcome === "declined"
+          ? "Declined"
+          : "Failed";
+    metaEl.textContent = whenTxt ? `${durTxt} · ${whenTxt}` : durTxt;
+
+    textCol.append(titleEl, metaEl);
+    bubble.append(svg, textCol);
+    msg.appendChild(bubble);
+
+    const emptyVisible = emptyEl && !emptyEl.classList.contains("is-hidden");
+    const wasNearBottom = !initialSyncDone || emptyVisible || isNearBottom();
+    if (emptyEl) emptyEl.classList.add("is-hidden");
+    threadEl.appendChild(msg);
+    if (wasNearBottom) {
+      threadEl.scrollTop = threadEl.scrollHeight;
+    }
+    return;
+  }
 
   const isMe = item.sender_account_id === convState.self.id;
   const msg = document.createElement("div");
@@ -2321,6 +2406,24 @@ async function fetchNewMessages() {
           }
           continue;
         }
+        if (plain.type === "call_log" && plain.call_log) {
+          if (deletedKeys.has(env.idempotency_key)) continue;
+          const clItem = {
+            conversation_id: env.conversation_id,
+            server_seq: env.server_seq,
+            server_received_at: env.server_received_at,
+            expires_at: env.expires_at,
+            idempotency_key: env.idempotency_key,
+            sender_account_id: env.sender_account_id,
+            sender_display_name: env.sender_display_name,
+            sent_at: plain.sent_at || plain.call_log.ended_at || env.server_received_at,
+            call_log: plain.call_log,
+          };
+          renderMessage(clItem);
+          await saveEncryptedHistoryItem(clItem);
+          scheduleVaultBackupSync();
+          continue;
+        }
         if (deletedKeys.has(env.idempotency_key)) continue;
         const alreadySeen = seenIds.has(env.idempotency_key);
         const item = {
@@ -2390,30 +2493,43 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
   }
 
   const idempotencyKey = idempotencyKeyOverride || crypto.randomUUID();
-  const devices = convState.trusted_devices || [];
-  const envelopes = await Promise.all(
-    devices.map(async (dev) => {
-      const ct = await encryptEnvelopeForDevice({
-        recipientDeviceId: dev.device_id,
-        recipientIdentityPubB64: dev.public_identity_key,
-        conversationId: convState.conversation_id,
-        senderDeviceId: convState.self.device_id,
-        idempotencyKey,
-        payloadObj,
-      });
-      return { recipient_device_id: dev.device_id, ciphertext: ct };
-    })
-  );
-  const resp = await fetch("/v1/messages", {
-    method: "POST",
-    headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
-    body: JSON.stringify({
-      conversation_id: convState.conversation_id,
-      idempotency_key: idempotencyKey,
-      protocol_version: 1,
-      envelopes,
-    }),
-  });
+  const encryptAndPost = async () => {
+    const devices = convState.trusted_devices || [];
+    const envelopes = await Promise.all(
+      devices.map(async (dev) => {
+        const ct = await encryptEnvelopeForDevice({
+          recipientDeviceId: dev.device_id,
+          recipientIdentityPubB64: dev.public_identity_key,
+          conversationId: convState.conversation_id,
+          senderDeviceId: convState.self.device_id,
+          idempotencyKey,
+          payloadObj,
+        });
+        return { recipient_device_id: dev.device_id, ciphertext: ct };
+      })
+    );
+    return fetch("/v1/messages", {
+      method: "POST",
+      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: convState.conversation_id,
+        idempotency_key: idempotencyKey,
+        protocol_version: 1,
+        envelopes,
+      }),
+    });
+  };
+  let resp;
+  try {
+    resp = await encryptAndPost();
+  } catch (_encErr) {
+    // Refresh device keys once if a peer/self device updated its identity key after page load.
+    const rConv = await fetch("/v1/conversations/current");
+    syncRotatedCsrf(rConv);
+    if (!rConv.ok) throw _encErr;
+    convState = await rConv.json();
+    resp = await encryptAndPost();
+  }
   syncRotatedCsrf(resp);
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
@@ -2507,6 +2623,11 @@ async function initChat() {
     convState.self.id,
     convState.self.device_id
   );
+  const freshConvResp = await fetch("/v1/conversations/current").catch(() => null);
+  if (freshConvResp && freshConvResp.ok) {
+    syncRotatedCsrf(freshConvResp);
+    convState = await freshConvResp.json();
+  }
   window.dispatchEvent(new CustomEvent("duet:conv-ready", { detail: convState }));
   await checkPartnerTrust();
 
@@ -2574,6 +2695,44 @@ async function initChat() {
   } else {
     window.addEventListener("pagehide", sendPresenceOffline);
   }
+
+  window.addEventListener("duet:call-wakeup", () => {
+    // No-op in chat.js; handled by call.js.
+  });
+
+  window.addEventListener("duet:record-call-log", async (ev) => {
+    const cl = ev.detail;
+    if (!cl || !cl.call_id || seenCallLogIds.has(cl.call_id) || !convState) return;
+    const key = `call-log:${cl.call_id}`;
+    if (seenIds.has(key)) return;
+    const payload = {
+      type: "call_log",
+      call_log: cl,
+      sent_at: cl.ended_at || cl.started_at || new Date().toISOString(),
+    };
+    const localItem = {
+      conversation_id: convState.conversation_id,
+      server_received_at: payload.sent_at,
+      idempotency_key: key,
+      sender_account_id: convState.self.id,
+      sender_display_name: convState.self.display_name,
+      sent_at: payload.sent_at,
+      call_log: cl,
+    };
+    renderMessage(localItem);
+    await saveEncryptedHistoryItem(localItem);
+    try {
+      const sent = await sendEncryptedPayload(payload, key);
+      if (sent?.envelopes?.length) {
+        const ownEnv = sent.envelopes.find((e) => e.recipient_device_id === convState.self.device_id);
+        if (ownEnv) localItem.server_seq = ownEnv.server_seq;
+        await saveEncryptedHistoryItem(localItem);
+      }
+      scheduleVaultBackupSync();
+    } catch (_err) {
+      // Offline: call_sessions table on server still retains metadata in /v1/calls/history.
+    }
+  });
 
   setInterval(() => {
     pollCount += 1;

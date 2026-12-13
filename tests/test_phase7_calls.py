@@ -246,3 +246,77 @@ console.log(JSON.stringify({{ ok, bad, sas1, sas2 }}));
     assert out["bad"] is False
     assert len(out["sas1"]) == 4 and out["sas1"].isdigit()
     assert out["sas1"] == out["sas2"]
+
+
+def test_call_history_endpoint_with_durations_and_caller(app):
+    ctx = _setup_two_users_with_ed25519(app)
+    oc = ctx["owner"]["client"]
+    pc = ctx["partner"]["client"]
+    o_csrf = ctx["owner"]["csrf"]
+    p_csrf = ctx["partner"]["csrf"]
+
+    # Unauthenticated gets 404.
+    assert app.test_client().get("/v1/calls/history", base_url="https://localhost:5000").status_code == 404
+
+    # 1. Owner starts audio call -> Partner declines (duration 0, outcome declined).
+    c1 = oc.post(
+        "/v1/calls/invite",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        json={"call_kind": "audio"},
+        base_url="https://localhost:5000",
+    ).get_json()["call_id"]
+    pc.post(
+        f"/v1/calls/{c1}/end",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"reason": "declined"},
+        base_url="https://localhost:5000",
+    )
+
+    # 2. Partner starts video call -> Owner accepts -> simulate 75s talk -> Owner ends.
+    c2 = pc.post(
+        "/v1/calls/invite",
+        headers={"X-CSRF-Token": p_csrf, "Origin": "https://localhost:5000"},
+        json={"call_kind": "video"},
+        base_url="https://localhost:5000",
+    ).get_json()["call_id"]
+    oc.post(
+        f"/v1/calls/{c2}/accept",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        json={},
+        base_url="https://localhost:5000",
+    )
+    row2 = db.session.get(CallSession, uuid.UUID(c2))
+    assert row2 is not None and row2.answered_at is not None
+    row2.answered_at = datetime.now(timezone.utc) - timedelta(seconds=75)
+    db.session.commit()
+
+    end2 = oc.post(
+        f"/v1/calls/{c2}/end",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        json={"reason": "ended"},
+        base_url="https://localhost:5000",
+    )
+    assert end2.status_code == 200
+    assert end2.get_json()["duration_seconds"] >= 74
+
+    # Owner's view of history: newest first (video incoming >=74s from Meera, audio outgoing 0s declined).
+    oh = oc.get("/v1/calls/history", base_url="https://localhost:5000").get_json()["calls"]
+    assert len(oh) == 2
+    assert oh[0]["call_id"] == c2
+    assert oh[0]["direction"] == "incoming"
+    assert oh[0]["caller_display_name"] == "Meera"
+    assert oh[0]["call_kind"] == "video"
+    assert oh[0]["outcome"] == "ended"
+    assert oh[0]["duration_seconds"] >= 74
+    assert oh[0]["started_at"] and oh[0]["ended_at"]
+
+    assert oh[1]["call_id"] == c1
+    assert oh[1]["direction"] == "outgoing"
+    assert oh[1]["caller_display_name"] == "Aditi"
+    assert oh[1]["outcome"] == "declined"
+    assert oh[1]["duration_seconds"] == 0
+
+    # Partner's view swaps direction symmetrically.
+    ph = pc.get("/v1/calls/history", base_url="https://localhost:5000").get_json()["calls"]
+    assert ph[0]["direction"] == "outgoing"
+    assert ph[1]["direction"] == "incoming"

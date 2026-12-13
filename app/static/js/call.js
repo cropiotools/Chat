@@ -12,6 +12,11 @@ import { loadPrefs, resolveDisplayName } from "./session_ui.js";
 const shell = document.querySelector(".shell");
 const audioCallBtn = document.getElementById("call-audio-btn");
 const videoCallBtn = document.getElementById("call-video-btn");
+const historyBtn = document.getElementById("call-history-btn");
+const historyModal = document.getElementById("call-history-modal");
+const historyCloseBtn = document.getElementById("call-history-close");
+const historyStatusEl = document.getElementById("call-history-status");
+const historyListEl = document.getElementById("call-history-list");
 
 const incomingBanner = document.getElementById("call-incoming-banner");
 const incomingTitle = document.getElementById("call-incoming-title");
@@ -77,6 +82,122 @@ let facingMode = "user";
 let isEnding = false;
 let lastRingingPromptId = "";
 let sigWarningMsg = "";
+const recordedCallLogIds = new Set();
+
+function emitCallLogRecord(callObj) {
+  if (!callObj || !callObj.call_id || recordedCallLogIds.has(callObj.call_id)) return;
+  recordedCallLogIds.add(callObj.call_id);
+  window.dispatchEvent(
+    new CustomEvent("duet:record-call-log", {
+      detail: {
+        call_id: callObj.call_id,
+        call_kind: callObj.call_kind || "audio",
+        outcome: callObj.outcome || "ended",
+        caller_account_id: callObj.caller_account_id,
+        duration_seconds: Number(callObj.duration_seconds || 0),
+        started_at: callObj.started_at || null,
+        answered_at: callObj.answered_at || null,
+        ended_at: callObj.ended_at || new Date().toISOString(),
+      },
+    })
+  );
+}
+
+function closeCallHistoryModal() {
+  historyModal?.classList.add("is-hidden");
+}
+
+function renderCallHistoryRows(calls, prefs) {
+  if (!historyListEl) return;
+  historyListEl.textContent = "";
+  if (!calls.length) {
+    if (historyStatusEl) historyStatusEl.textContent = "No calls yet.";
+    return;
+  }
+  if (historyStatusEl) historyStatusEl.textContent = "";
+  const partnerReal = convState?.partner?.display_name || "Partner";
+  const partnerName = resolveDisplayName(false, partnerReal, prefs);
+
+  for (const row of calls) {
+    const li = document.createElement("li");
+    li.className = "callhist-row";
+
+    const isMissedLike = row.outcome === "missed" || row.outcome === "declined" || row.outcome === "failed";
+    const icoBox = document.createElement("span");
+    icoBox.className = `callhist-row__ico${isMissedLike ? " callhist-row__ico--missed" : ""}`;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    const useEl = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    useEl.setAttribute("href", row.call_kind === "video" ? "#i-video" : "#i-phone");
+    svg.appendChild(useEl);
+    icoBox.appendChild(svg);
+
+    const body = document.createElement("div");
+    body.className = "callhist-row__body";
+    const title = document.createElement("span");
+    title.className = "callhist-row__title";
+    const kindWord = row.call_kind === "video" ? "Video call" : "Voice call";
+    if (row.outcome === "missed") {
+      title.textContent = row.direction === "outgoing"
+        ? `Unanswered ${kindWord.toLowerCase()} to ${partnerName}`
+        : `Missed ${kindWord.toLowerCase()} from ${partnerName}`;
+    } else if (row.outcome === "declined") {
+      title.textContent = row.direction === "outgoing"
+        ? `${partnerName} declined ${kindWord.toLowerCase()}`
+        : `Declined ${kindWord.toLowerCase()} from ${partnerName}`;
+    } else if (row.outcome === "failed") {
+      title.textContent = `${kindWord} failed`;
+    } else {
+      title.textContent = row.direction === "outgoing"
+        ? `Outgoing ${kindWord.toLowerCase()} to ${partnerName}`
+        : `Incoming ${kindWord.toLowerCase()} from ${partnerName}`;
+    }
+
+    const sub = document.createElement("span");
+    sub.className = "callhist-row__sub tnum";
+    const dt = new Date(row.started_at || row.ended_at || Date.now());
+    sub.textContent = Number.isNaN(dt.getTime())
+      ? ""
+      : dt.toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+    body.append(title, sub);
+
+    const dur = document.createElement("span");
+    dur.className = "callhist-row__dur tnum";
+    dur.textContent = !isMissedLike && row.outcome !== "ringing"
+      ? formatDuration(Number(row.duration_seconds || 0))
+      : row.outcome === "missed"
+        ? "Missed"
+        : row.outcome === "declined"
+          ? "Declined"
+          : row.outcome === "ringing"
+            ? "Ringing"
+            : "Failed";
+
+    li.append(icoBox, body, dur);
+    historyListEl.appendChild(li);
+  }
+}
+
+async function openCallHistoryModal() {
+  if (!historyModal) return;
+  historyModal.classList.remove("is-hidden");
+  if (historyStatusEl) historyStatusEl.textContent = "Loading call history…";
+  if (historyListEl) historyListEl.textContent = "";
+  try {
+    const [resp, prefs] = await Promise.all([fetch("/v1/calls/history"), loadPrefs()]);
+    syncRotatedCsrf(resp);
+    if (!resp.ok) {
+      if (historyStatusEl) historyStatusEl.textContent = "Could not load call history.";
+      return;
+    }
+    const data = await resp.json();
+    renderCallHistoryRows(data.calls || [], prefs);
+  } catch (_e) {
+    if (historyStatusEl) historyStatusEl.textContent = "Offline — call history unavailable.";
+  }
+}
 
 function getCsrf() {
   return shell?.dataset?.csrf || "";
@@ -500,12 +621,22 @@ async function acceptIncomingCall() {
 
 async function endCurrentCall(reason = "ended") {
   if (isEnding) return;
-  const cid = activeCall?.call_id;
+  const snapshot = activeCall ? { ...activeCall } : null;
+  const cid = snapshot?.call_id;
   isEnding = true;
+  let endedObj = null;
   if (cid) {
-    await callApi(`/v1/calls/${cid}/end`, "POST", { reason }).catch(() => null);
+    const r = await callApi(`/v1/calls/${cid}/end`, "POST", { reason }).catch(() => null);
+    if (r && r.ok) {
+      endedObj = await r.json().catch(() => null);
+    }
   }
   cleanupCallState();
+  if (endedObj) {
+    emitCallLogRecord(endedObj);
+  } else if (snapshot) {
+    emitCallLogRecord({ ...snapshot, outcome: reason, ended_at: new Date().toISOString() });
+  }
 }
 
 async function processSignal(sig) {
@@ -582,6 +713,9 @@ async function pollPendingSignals() {
       }
     } else {
       // Ended / declined / missed
+      if (srvCall.outcome === "missed" && isSelfCaller) {
+        emitCallLogRecord(srvCall);
+      }
       if (activeCall && activeCall.call_id === srvCall.call_id) {
         cleanupCallState();
         return;
@@ -713,6 +847,16 @@ function initCallControls() {
 
   audioCallBtn?.addEventListener("click", () => startOutgoingCall("audio"));
   videoCallBtn?.addEventListener("click", () => startOutgoingCall("video"));
+  historyBtn?.addEventListener("click", () => openCallHistoryModal());
+  historyCloseBtn?.addEventListener("click", () => closeCallHistoryModal());
+  historyModal?.addEventListener("click", (e) => {
+    if (e.target && e.target.dataset?.closeCallHistory === "1") closeCallHistoryModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && historyModal && !historyModal.classList.contains("is-hidden")) {
+      closeCallHistoryModal();
+    }
+  });
   acceptBtn?.addEventListener("click", () => acceptIncomingCall());
   declineBtn?.addEventListener("click", () => endCurrentCall("declined"));
   endBtn?.addEventListener("click", () => endCurrentCall("ended"));
