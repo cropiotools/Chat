@@ -1140,7 +1140,7 @@ tr.row--hl { background: var(--accent-tint); }
     align-items: center;
     justify-content: space-between;
     gap: var(--s-2);
-    padding: 2px var(--s-3);
+    padding: calc(2px + env(safe-area-inset-top, 0px)) var(--s-3) 2px;
     background: var(--surface-2);
     border-bottom: 1px solid var(--border);
     flex: none;
@@ -1166,11 +1166,23 @@ tr.row--hl { background: var(--accent-tint); }
   .mobile-sessionbar__actions { display: flex; align-items: center; gap: 4px; flex: none; }
   .mobile-sessionbar__actions .btn { min-height: 44px; min-width: 44px; padding: 0 11px; border-radius: 999px; }
   .mobile-sessionbar__actions .btn--outline { background: var(--surface); }
+  body:has(.chat-frame) {
+    overflow: hidden;
+  }
+  .shell:has(.chat-frame) {
+    min-height: 0;
+  }
   .main:has(.chat-frame) {
-    height: calc(100dvh - var(--tabbar-h) - env(safe-area-inset-bottom, 0px));
-    max-height: calc(100dvh - var(--tabbar-h) - env(safe-area-inset-bottom, 0px));
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+    height: auto;
+    max-height: none;
     padding-bottom: 0;
     overflow: hidden;
+    overscroll-behavior: none;
   }
   .chat-frame {
     flex: 1;
