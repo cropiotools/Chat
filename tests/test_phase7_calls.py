@@ -74,6 +74,29 @@ def test_turn_credentials_hmac_and_security_gates(app):
     expected = base64.b64encode(hmac.new(secret.encode(), uname.encode(), hashlib.sha1).digest()).decode("ascii")
     assert cred == expected
 
+    # Quoted JSON-copied Metered TURN_URLS + quoted static username/credential are cleanly sanitized.
+    app.config["TURN_URL"] = ""
+    app.config["TURN_SHARED_SECRET"] = ""
+    app.config["TURN_URLS"] = '["turn:global.relay.metered.ca:80", "turns:global.relay.metered.ca:443?transport=tcp"]'
+    app.config["TURN_USERNAME"] = '"metered_user_1"'
+    app.config["TURN_CREDENTIAL"] = '"metered_cred_2"'
+    clean_r = oc.post(
+        "/v1/calls/turn-credentials",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert clean_r.status_code == 200
+    cdata = clean_r.get_json()
+    assert cdata["has_turn"] is True
+    assert cdata["relay_only"] is True
+    static_entry = cdata["ice_servers"][0]
+    assert static_entry["urls"] == [
+        "turn:global.relay.metered.ca:80",
+        "turns:global.relay.metered.ca:443?transport=tcp",
+    ]
+    assert static_entry["username"] == "metered_user_1"
+    assert static_entry["credential"] == "metered_cred_2"
+
 
 def test_call_lifecycle_ephemeral_signaling_and_zero_sdp_persistence(app):
     ctx = _setup_two_users_with_ed25519(app)

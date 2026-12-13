@@ -2760,6 +2760,11 @@ async function initChat() {
     // No-op in chat.js; handled by call.js.
   });
 
+  window.addEventListener("duet:call-error", (ev) => {
+    const msg = typeof ev.detail === "string" ? ev.detail.trim() : "";
+    if (msg) showBanner(msg, "warn");
+  });
+
   window.addEventListener("duet:record-call-log", async (ev) => {
     const cl = ev.detail;
     if (!cl || !cl.call_id || seenCallLogIds.has(cl.call_id) || !convState) return;

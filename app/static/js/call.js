@@ -94,6 +94,7 @@ let iceRestartTimer = null;
 let statsTimer = null;
 let lastIceRestartAt = 0;
 let iceRestartAttempts = 0;
+let hasTurnConfigured = false;
 let poorStatsStreak = 0;
 let goodStatsStreak = 0;
 let prevStatsSample = null;
@@ -402,14 +403,42 @@ function stopCallClock() {
   if (miniTimer) miniTimer.textContent = "00:00";
 }
 
+function reportCallError(msg) {
+  const txt = String(msg || "").trim();
+  if (!txt) return;
+  window.dispatchEvent(new CustomEvent("duet:call-error", { detail: txt }));
+}
+
+function formatMediaError(err) {
+  const name = err?.name || "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Microphone permission blocked — allow Mic access in your browser site settings.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "No microphone was found on this device.";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "Microphone is busy in another app — close other apps using mic and try again.";
+  }
+  return err?.message || "Could not access microphone.";
+}
+
+async function safeLoadPrefs() {
+  try {
+    return (await loadPrefs()) || {};
+  } catch (_e) {
+    return {};
+  }
+}
+
 async function partnerLabel() {
-  const prefs = await loadPrefs();
+  const prefs = await safeLoadPrefs();
   const raw = convState?.partner?.display_name || document.getElementById("chat-partner-name")?.dataset?.realName || "Partner";
   return resolveDisplayName(false, raw, prefs);
 }
 
 async function syncDiscreetFromPrefs() {
-  const prefs = await loadPrefs();
+  const prefs = await safeLoadPrefs();
   isDiscreetCall = Boolean(prefs.discreetHide);
   updateDiscreetView();
 }
@@ -509,6 +538,7 @@ function cleanupCallState() {
   isEnding = false;
   isReconnecting = false;
   hasEverConnected = false;
+  hasTurnConfigured = false;
   lastIceRestartAt = 0;
   iceRestartAttempts = 0;
   signalPollFailCount = 0;
@@ -523,11 +553,12 @@ function cleanupCallState() {
   updateMediaViews();
 }
 
-async function callApi(url, method = "POST", bodyObj = null) {
+async function callApi(url, method = "POST", bodyObj = null, keepalive = false) {
   const headers = { "X-CSRF-Token": getCsrf() };
   if (bodyObj !== null) headers["Content-Type"] = "application/json";
   const resp = await fetch(url, {
     method,
+    keepalive: Boolean(keepalive),
     headers,
     body: bodyObj !== null ? JSON.stringify(bodyObj) : undefined,
   });
@@ -601,12 +632,16 @@ async function triggerIceRestart(reason = "network_drop") {
   const now = Date.now();
   if (now - lastIceRestartAt < 3000) return;
   if (iceRestartAttempts >= 4) {
+    const noTurnMsg = !hasTurnConfigured
+      ? "Mobile data calls need TURN relay — check TURN keys on server."
+      : "Relay connection failed — check TURN credentials or network.";
     setConnVisualState({
       mode: "reconnecting",
       badgeText: "Weak signal",
-      noteText: "Network unstable — tap End if call does not recover.",
-      loading: true,
+      noteText: noTurnMsg,
+      loading: false,
     });
+    reportCallError(noTurnMsg);
     return;
   }
   lastIceRestartAt = now;
@@ -653,6 +688,7 @@ async function triggerIceRestart(reason = "network_drop") {
 
 async function createPeerConnection(callId) {
   const iceCfg = await fetchIceConfig();
+  hasTurnConfigured = Boolean(iceCfg.has_turn);
 
   iceBaseLabel = iceCfg.relay_only ? "Relay connection" : "Direct peer";
   if (discreetConnEl) discreetConnEl.textContent = iceBaseLabel;
@@ -662,10 +698,21 @@ async function createPeerConnection(callId) {
     loading: activeCall?.outcome === "active",
   });
 
-  const pc = new RTCPeerConnection({
-    iceServers: iceCfg.ice_servers || [],
-    iceTransportPolicy: iceCfg.relay_only ? "relay" : "all",
-  });
+  let pc;
+  try {
+    pc = new RTCPeerConnection({
+      iceServers: iceCfg.ice_servers || [],
+      iceTransportPolicy: iceCfg.relay_only ? "relay" : "all",
+    });
+  } catch (_rtcErr) {
+    pc = new RTCPeerConnection({
+      iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+      iceTransportPolicy: "all",
+    });
+    hasTurnConfigured = false;
+    setStatusNote("Invalid TURN URL config — using fallback STUN.");
+    reportCallError("Invalid TURN server URL config — check TURN_URLS on Railway.");
+  }
 
   remoteStream = new MediaStream();
   if (remoteVideoEl) remoteVideoEl.srcObject = remoteStream;
@@ -749,7 +796,7 @@ async function createPeerConnection(callId) {
 
 async function acquireMedia(wantVideo) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    throw new Error("Microphone or camera is unavailable in this browser.");
+    throw new Error("Microphone/camera is blocked in this browser. Open in Chrome or Safari over HTTPS.");
   }
   const audioOpt = { echoCancellation: true, noiseSuppression: true };
   try {
@@ -758,13 +805,28 @@ async function acquireMedia(wantVideo) {
       video: wantVideo ? { facingMode } : false,
     });
   } catch (err) {
-    if (!wantVideo) throw err;
-    // Graceful fallback to audio-only if camera hardware is missing or busy.
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: audioOpt,
-      video: false,
-    });
-    setStatusNote("Camera unavailable — joined with audio only.");
+    if (wantVideo) {
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: audioOpt,
+          video: false,
+        });
+        setStatusNote("Camera unavailable — joined with audio only.");
+      } catch (audioErr) {
+        try {
+          localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          setStatusNote("Camera unavailable — joined with audio only.");
+        } catch (_fallbackErr) {
+          throw new Error(formatMediaError(audioErr));
+        }
+      }
+    } else {
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch (audioErr) {
+        throw new Error(formatMediaError(err || audioErr));
+      }
+    }
   }
   isCamOn = Boolean(wantVideo && localStream.getVideoTracks().length > 0);
   if (localVideoEl) localVideoEl.srcObject = localStream;
@@ -844,8 +906,9 @@ async function startOutgoingCall(callKind) {
     const r = await callApi("/v1/calls/invite", "POST", { call_kind: callKind });
     if (!r || !r.ok) {
       const err = await r?.json().catch(() => ({}));
+      const msg = err?.error || "Could not start call.";
       stopMediaTracks();
-      setStatusNote(err?.error || "Could not start call.");
+      reportCallError(msg);
       return;
     }
     activeCall = await r.json();
@@ -860,8 +923,13 @@ async function startOutgoingCall(callKind) {
     updateMediaViews();
     await createPeerConnection(activeCall.call_id);
   } catch (err) {
-    cleanupCallState();
-    setStatusNote(err?.message || "Could not start call.");
+    const msg = err?.message || "Could not start call.";
+    if (activeCall?.call_id) {
+      await endCurrentCall("failed");
+    } else {
+      cleanupCallState();
+    }
+    reportCallError(msg);
   }
 }
 
@@ -873,7 +941,9 @@ async function acceptIncomingCall() {
     await acquireMedia(wantVideo);
     const r = await callApi(`/v1/calls/${activeCall.call_id}/accept`, "POST", {});
     if (!r || !r.ok) {
+      const err = await r?.json().catch(() => ({}));
       cleanupCallState();
+      reportCallError(err?.error || "Call invitation is no longer active.");
       return;
     }
     activeCall = await r.json();
@@ -890,19 +960,20 @@ async function acceptIncomingCall() {
     setConnVisualState({ mode: "connecting", loading: true });
     await pollPendingSignals();
   } catch (err) {
+    const msg = err?.message || "Could not answer call.";
     await endCurrentCall("failed");
-    setStatusNote(err?.message || "Microphone permission denied.");
+    reportCallError(msg);
   }
 }
 
-async function endCurrentCall(reason = "ended") {
+async function endCurrentCall(reason = "ended", keepalive = false) {
   if (isEnding) return;
   const snapshot = activeCall ? { ...activeCall } : null;
   const cid = snapshot?.call_id;
   isEnding = true;
   let endedObj = null;
   if (cid) {
-    const r = await callApi(`/v1/calls/${cid}/end`, "POST", { reason }).catch(() => null);
+    const r = await callApi(`/v1/calls/${cid}/end`, "POST", { reason }, keepalive).catch(() => null);
     if (r && r.ok) {
       endedObj = await r.json().catch(() => null);
     }
@@ -1001,7 +1072,7 @@ async function pollPendingSignals() {
         }
         incomingBanner?.classList.remove("is-hidden");
         sendSignal(srvCall.call_id, "ringing", { device_id: convState.self.device_id }).catch(() => null);
-        const prefs = await loadPrefs();
+        const prefs = await safeLoadPrefs();
         if (prefs.notifSound && "vibrate" in navigator) {
           navigator.vibrate([120, 80, 120]);
         }
@@ -1224,7 +1295,7 @@ function initCallControls() {
   });
 
   window.addEventListener("pagehide", () => {
-    if (activeCall) endCurrentCall("ended");
+    if (activeCall) endCurrentCall("ended", true);
   });
 
   setInterval(() => {

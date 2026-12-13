@@ -116,13 +116,17 @@ def _clear_signals(call_id: uuid.UUID) -> None:
         _CALL_SIGNALS.pop(str(call_id), None)
 
 
+def _clean_env_val(raw: str | None) -> str:
+    return (raw or "").strip().strip('"').strip("'").strip()
+
+
 def _parse_turn_urls(cfg: dict[str, Any]) -> list[str]:
     raw_multi = (cfg.get("TURN_URLS") or "").strip()
     raw_single = (cfg.get("TURN_URL") or "").strip()
     items = []
-    for chunk in (raw_multi + "," + raw_single).split(","):
-        u = chunk.strip()
-        if u and u.startswith(("turn:", "turns:")):
+    for chunk in (raw_multi + "," + raw_single).replace("\n", ",").split(","):
+        u = chunk.strip().strip("[]").strip().strip('"').strip("'").strip()
+        if u and u.startswith(("turn:", "turns:")) and not any(ch.isspace() for ch in u):
             items.append(u)
     return list(dict.fromkeys(items))
 
@@ -181,8 +185,8 @@ def _build_ice_config(ttl: int = 300) -> dict[str, Any]:
     ice_servers: list[dict[str, Any]] = []
     has_turn = False
 
-    cf_key_id = (cfg.get("CF_TURN_KEY_ID") or "").strip()
-    cf_token = (cfg.get("CF_TURN_API_TOKEN") or "").strip()
+    cf_key_id = _clean_env_val(cfg.get("CF_TURN_KEY_ID"))
+    cf_token = _clean_env_val(cfg.get("CF_TURN_API_TOKEN"))
     if cf_key_id and cf_token:
         cf_servers = _fetch_cloudflare_turn(cf_key_id, cf_token, ttl)
         if cf_servers:
@@ -193,7 +197,7 @@ def _build_ice_config(ttl: int = 300) -> dict[str, Any]:
             )
 
     turn_urls = _parse_turn_urls(cfg)
-    shared_secret = (cfg.get("TURN_SHARED_SECRET") or "").strip()
+    shared_secret = _clean_env_val(cfg.get("TURN_SHARED_SECRET"))
     if turn_urls and shared_secret:
         expiry = int(time.time()) + ttl
         username = f"{expiry}:{secrets.token_hex(8)}"
@@ -208,8 +212,8 @@ def _build_ice_config(ttl: int = 300) -> dict[str, Any]:
         )
         has_turn = True
     elif turn_urls:
-        static_user = (cfg.get("TURN_USERNAME") or "").strip()
-        static_cred = (cfg.get("TURN_CREDENTIAL") or "").strip()
+        static_user = _clean_env_val(cfg.get("TURN_USERNAME"))
+        static_cred = _clean_env_val(cfg.get("TURN_CREDENTIAL"))
         if static_user and static_cred:
             ice_servers.append(
                 {
@@ -220,7 +224,7 @@ def _build_ice_config(ttl: int = 300) -> dict[str, Any]:
             )
             has_turn = True
 
-    policy = str(cfg.get("CALL_ICE_POLICY") or "auto").strip().lower()
+    policy = _clean_env_val(cfg.get("CALL_ICE_POLICY") or "auto").lower()
     if policy == "relay":
         relay_only = True
     elif policy == "all":
@@ -251,21 +255,32 @@ def _require_conv_and_partner():
 
 
 def _expire_stale_ringing(conv_id: uuid.UUID, now: datetime) -> None:
-    cutoff = now - timedelta(seconds=_RING_TIMEOUT_SECONDS)
-    stale = db.session.scalars(
+    ring_cutoff = now - timedelta(seconds=_RING_TIMEOUT_SECONDS)
+    active_cutoff = now - timedelta(hours=2)
+    stale_ring = db.session.scalars(
         select(CallSession).where(
             CallSession.conversation_id == conv_id,
             CallSession.outcome == "ringing",
-            CallSession.started_at < cutoff,
+            CallSession.started_at < ring_cutoff,
         )
     ).all()
-    if not stale:
-        return
-    for row in stale:
+    for row in stale_ring:
         row.outcome = "missed"
         row.ended_at = now
         _clear_signals(row.id)
-    db.session.commit()
+    stale_active = db.session.scalars(
+        select(CallSession).where(
+            CallSession.conversation_id == conv_id,
+            CallSession.outcome == "active",
+            CallSession.started_at < active_cutoff,
+        )
+    ).all()
+    for row in stale_active:
+        row.outcome = "ended"
+        row.ended_at = now
+        _clear_signals(row.id)
+    if stale_ring or stale_active:
+        db.session.commit()
 
 
 def _emit_socket_call(account_id: uuid.UUID, device_id: uuid.UUID | None, payload: dict[str, Any]) -> None:
