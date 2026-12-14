@@ -604,8 +604,50 @@ function cursorStorageKey() {
   return convState ? `cursor:${convState.self.device_id}:${convState.conversation_id}` : "";
 }
 
+function dayKeyFromMs(tsMs) {
+  const n = Number(tsMs || 0);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatDayLabel(dayKey) {
+  if (!dayKey) return "";
+  const [y, m, day] = dayKey.split("-").map(Number);
+  const target = new Date(y, m - 1, day);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (target.getTime() === today.getTime()) return "Today";
+  if (target.getTime() === yesterday.getTime()) return "Yesterday";
+  return target.toLocaleDateString([], { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function syncDayDividers() {
+  if (!threadEl) return;
+  for (const old of Array.from(threadEl.querySelectorAll(".day-divider"))) {
+    old.remove();
+  }
+  let lastDayKey = "";
+  for (const msg of Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)"))) {
+    const dk = dayKeyFromMs(msg.dataset?.ts);
+    if (!dk || dk === lastDayKey) continue;
+    lastDayKey = dk;
+    const div = document.createElement("div");
+    div.className = "day-divider";
+    div.dataset.dayKey = dk;
+    const chip = document.createElement("span");
+    chip.className = "day-divider__chip";
+    chip.textContent = formatDayLabel(dk);
+    div.appendChild(chip);
+    threadEl.insertBefore(div, msg);
+  }
+}
+
 function updateEmptyState() {
   if (!emptyEl || !threadEl) return;
+  syncDayDividers();
   const hasMsgs = threadEl.querySelector(".msg:not(.msg--typing)") !== null;
   emptyEl.classList.toggle("is-hidden", hasMsgs);
 }
@@ -2655,6 +2697,7 @@ async function initChat() {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       resetUnreadTitle();
+      syncDayDividers();
       fetchNewMessages();
       maybeSendReadReceipt();
     }

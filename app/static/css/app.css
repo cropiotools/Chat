@@ -614,6 +614,7 @@ img, svg { display: inline-block; vertical-align: middle; }
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--s-6);
   display: flex;
   flex-direction: column;
@@ -624,12 +625,21 @@ img, svg { display: inline-block; vertical-align: middle; }
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  margin: var(--s-3) 0;
+  margin: var(--s-3) 0 var(--s-1);
   font-size: var(--fs-12);
   color: var(--muted);
 }
 .day-divider::before,
 .day-divider::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+.day-divider__chip {
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
 
 .msg {
   max-width: min(60ch, 72%);
