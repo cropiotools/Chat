@@ -762,9 +762,12 @@ function markNetworkDown(msg = null) {
 }
 
 function markNetworkRecovered() {
-  if (!isNetworkOffline && sseErrorCount === 0) return;
+  const wasOffline = isNetworkOffline;
+  if (!wasOffline && sseErrorCount === 0) return;
   isNetworkOffline = false;
   sseErrorCount = 0;
+  // Normal 25s SSE stream refreshes bump sseErrorCount to 1 without dropping offline; keep those silent.
+  if (!wasOffline) return;
   sendPresenceState(true);
   showBanner("Back online — synced.", "accent");
   netBannerTimer = setTimeout(() => {
