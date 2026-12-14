@@ -1237,7 +1237,7 @@ function applyPinUpdate({ targetKey, pinned, updatedAt }) {
 function isMessageEditable(item) {
   if (!item || !convState || item.pending || item.failed || item.attachment) return false;
   if (item.sender_account_id !== convState.self.id) return false;
-  const sentMs = new Date(item.sent_at || item.server_received_at || 0).getTime();
+  const sentMs = new Date(item.server_received_at || item.sent_at || 0).getTime();
   if (!Number.isFinite(sentMs) || sentMs <= 0) return false;
   return Date.now() - sentMs <= EDIT_WINDOW_MS;
 }
@@ -1246,7 +1246,7 @@ function formatMetaStatusText(item, isMe) {
   if (!item) return "";
   if (item.pending) return "Sending...";
   if (item.failed) return "Failed to send";
-  const baseTime = formatTime(item.sent_at || item.server_received_at);
+  const baseTime = formatTime(item.server_received_at || item.sent_at);
   const editedTag = item.edited_at ? " · edited" : "";
   return isMe ? `${baseTime}${editedTag}` : `${baseTime}${editedTag} · Delivered`;
 }
@@ -1557,16 +1557,50 @@ function formatCallDurationClock(secsTotal) {
   return `${m}:${r}`;
 }
 
+function computeItemSortMeta(item) {
+  if (item && item.call_log) {
+    const cl = item.call_log;
+    return {
+      seq: 0,
+      ts: new Date(cl.started_at || cl.ended_at || item.sent_at || item.server_received_at || 0).getTime() || 0,
+    };
+  }
+  const seq = Number(item?.server_seq || 0);
+  if (item?.pending && !item?.server_received_at) {
+    let maxTs = Date.now();
+    if (threadEl) {
+      for (const el of threadEl.querySelectorAll(".msg:not(.msg--typing)")) {
+        maxTs = Math.max(maxTs, Number(el.dataset.ts || 0) + 1);
+      }
+    }
+    return { seq: 0, ts: maxTs };
+  }
+  // Prefer authoritative server timestamp over sender device clock so clock skew cannot invert chat order.
+  return {
+    seq,
+    ts: new Date(item?.server_received_at || item?.sent_at || 0).getTime() || 0,
+  };
+}
+
+function findThreadAfterNode(mySeq, myTs, selfNode = null) {
+  if (!threadEl) return null;
+  return Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)")).find((el) => {
+    if (selfNode && el === selfNode) return false;
+    const elSeq = Number(el.dataset.seq || 0);
+    if (elSeq > 0 && mySeq > 0) return elSeq > mySeq;
+    return Number(el.dataset.ts || 0) > myTs;
+  });
+}
+
 function insertThreadNodeByTs(msg, isOwnSender = false) {
   if (!threadEl) return null;
   const emptyVisible = emptyEl && !emptyEl.classList.contains("is-hidden");
   const wasNearBottom = !initialSyncDone || emptyVisible || isNearBottom(90);
   const prevScrollTop = threadEl.scrollTop;
   const prevScrollHeight = threadEl.scrollHeight;
+  const mySeq = Number(msg.dataset.seq || 0);
   const myTs = Number(msg.dataset.ts || 0);
-  const afterNode = Array.from(threadEl.querySelectorAll(".msg:not(.msg--typing)")).find(
-    (el) => Number(el.dataset.ts || 0) > myTs
-  );
+  const afterNode = findThreadAfterNode(mySeq, myTs, msg);
   if (afterNode) {
     threadEl.insertBefore(msg, afterNode);
   } else if (typingEl && typingEl.parentElement === threadEl) {
@@ -1611,7 +1645,9 @@ function renderMessage(item) {
     const msg = document.createElement("div");
     msg.className = "msg msg--call";
     msg.dataset.msgKey = item.idempotency_key;
-    msg.dataset.ts = String(new Date(cl.started_at || cl.ended_at || item.sent_at || 0).getTime() || 0);
+    const clSort = computeItemSortMeta(item);
+    msg.dataset.seq = String(clSort.seq);
+    msg.dataset.ts = String(clSort.ts);
 
     const bubble = document.createElement("div");
     bubble.className = `bubble bubble--call${isMissedOrDeclined ? " bubble--call-missed" : ""}`;
@@ -1674,7 +1710,9 @@ function renderMessage(item) {
   const msg = document.createElement("div");
   msg.className = `msg ${isMe ? "msg--me" : "msg--them"}`;
   msg.dataset.msgKey = item.idempotency_key;
-  msg.dataset.ts = String(new Date(item.sent_at || item.server_received_at || 0).getTime() || 0);
+  const sortMeta = computeItemSortMeta(item);
+  msg.dataset.seq = String(sortMeta.seq);
+  msg.dataset.ts = String(sortMeta.ts);
 
   const sender = document.createElement("p");
   sender.className = "msg__sender";
@@ -2657,7 +2695,25 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
     };
     await saveEncryptedHistoryItem(myItem);
     itemMap.set(idempotencyKey, myItem);
-    renderMessage(myItem);
+    if (seenIds.has(idempotencyKey) && threadEl) {
+      const existingNode = Array.from(threadEl.children).find(
+        (n) => n.dataset && n.dataset.msgKey === idempotencyKey
+      );
+      if (existingNode) {
+        const confirmedSort = computeItemSortMeta(myItem);
+        existingNode.dataset.seq = String(confirmedSort.seq);
+        existingNode.dataset.ts = String(confirmedSort.ts);
+        const afterNode = findThreadAfterNode(confirmedSort.seq, confirmedSort.ts, existingNode);
+        const expectedNext = afterNode || (typingEl && typingEl.parentElement === threadEl ? typingEl : null);
+        if (existingNode.nextElementSibling !== expectedNext) {
+          insertThreadNodeByTs(existingNode, true);
+        } else {
+          updateEmptyState();
+        }
+      }
+    } else {
+      renderMessage(myItem);
+    }
     updateMessageMetaStatus(
       idempotencyKey,
       formatMetaStatusText(myItem, true)
