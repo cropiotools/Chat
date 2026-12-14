@@ -7,7 +7,7 @@ import {
   signCallData,
   verifyPeerCallSignature,
 } from "./crypto.js";
-import { loadPrefs, resolveDisplayName } from "./session_ui.js";
+import { loadPrefs, resolveDisplayName } from "./session_ui.js?v=20261214c";
 
 const shell = document.querySelector(".shell");
 const audioCallBtn = document.getElementById("call-audio-btn");

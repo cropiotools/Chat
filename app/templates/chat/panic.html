@@ -2,8 +2,39 @@
 {% block title %}Untitled{% endblock %}
 {% block favicon %}<link rel="icon" href="data:,">{% endblock %}
 {% block body %}
-<a class="s09" href="/lock">
-  <h1>Untitled note</h1>
-  <p>Tap anywhere to continue.</p>
-</a>
+<main class="s09" aria-label="Workspace notes">
+  <header class="panicbar">
+    <div class="panicbar__left">
+      <span class="panicbar__crumb">Workspace / Notes</span>
+      <span class="panicbar__sep" aria-hidden="true">/</span>
+      <span id="panic-crumb-doc" class="panicbar__doc">Untitled note</span>
+    </div>
+    <div class="panicbar__right">
+      <span id="panic-word-count" class="panicbar__meta">0 words</span>
+      <span id="panic-save-status" class="panicbar__pill is-saved" role="status">Saved</span>
+      <button id="panic-save-btn" class="panicbar__save" type="button">Save</button>
+    </div>
+  </header>
+
+  <section class="panicdoc">
+    <div class="panicdoc__top">
+      <input id="panic-title" class="panicdoc__title" type="text" value="Untitled note" aria-label="Document title" autocomplete="off" spellcheck="false">
+      <p id="panic-subtitle" class="panicdoc__sub">Weekly sync &amp; internal action items</p>
+    </div>
+
+    <div class="panictools" role="toolbar" aria-label="Note tools">
+      <button id="panic-add-task-btn" class="panictools__btn" type="button">+ Action item</button>
+      <button id="panic-timestamp-btn" class="panictools__btn" type="button">Insert timestamp</button>
+      <button id="panic-clear-done-btn" class="panictools__btn" type="button">Clear completed</button>
+    </div>
+
+    <ul id="panic-checklist" class="paniclist" aria-label="Action items"></ul>
+
+    <label class="visually-hidden" for="panic-editor">Meeting notes</label>
+    <textarea id="panic-editor" class="paniceditor" rows="12" spellcheck="true" placeholder="Write meeting notes..."></textarea>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/panic.js', v='20261214c') }}"></script>
 {% endblock %}

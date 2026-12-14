@@ -100,6 +100,8 @@ function triggerPanic() {
 }
 
 async function initSessionUI() {
+  if (window.__duetSessionUiInit) return;
+  window.__duetSessionUiInit = true;
   const prefs = await loadPrefs();
   applyPrefs(prefs);
 
@@ -112,7 +114,7 @@ async function initSessionUI() {
     };
   }
 
-  // Esc twice within 1.2s triggers Panic screen (S09).
+  // Esc twice within 1.2s triggers Panic screen (S09) on laptop/desktop.
   let lastEsc = 0;
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
@@ -124,6 +126,60 @@ async function initSessionUI() {
       lastEsc = now;
     }
   });
+
+  // Mobile (Option A): double-tap header or empty thread background -> close keyboard & open Panic screen.
+  const isMobileTouch = () => window.matchMedia("(max-width: 900px), (pointer: coarse)").matches;
+  let tapDownX = 0;
+  let tapDownY = 0;
+  let lastTapAt = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+  document.addEventListener(
+    "pointerdown",
+    (ev) => {
+      tapDownX = ev.clientX || 0;
+      tapDownY = ev.clientY || 0;
+    },
+    { passive: true },
+  );
+  document.addEventListener(
+    "pointerup",
+    (ev) => {
+      if (!isMobileTouch()) return;
+      if (ev.pointerType && ev.pointerType !== "touch" && window.innerWidth > 900) return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const upX = ev.clientX || 0;
+      const upY = ev.clientY || 0;
+      // Ignore drags/scrolls.
+      if (Math.abs(upX - tapDownX) > 14 || Math.abs(upY - tapDownY) > 14) {
+        lastTapAt = 0;
+        return;
+      }
+      const target = ev.target;
+      if (!target || typeof target.closest !== "function") return;
+      if (target.closest("button, a, input, textarea, select, label, [role='button'], .msg, .composer, .calloverlay, .modal, .sheet, .pinbar")) {
+        lastTapAt = 0;
+        return;
+      }
+      if (!target.closest(".chatbar, .mobile-sessionbar, .topbar, .thread")) {
+        lastTapAt = 0;
+        return;
+      }
+      const now = Date.now();
+      if (lastTapAt && now - lastTapAt <= 420 && Math.abs(upX - lastTapX) <= 32 && Math.abs(upY - lastTapY) <= 32) {
+        lastTapAt = 0;
+        if (document.activeElement && typeof document.activeElement.blur === "function") {
+          document.activeElement.blur();
+        }
+        triggerPanic();
+        return;
+      }
+      lastTapAt = now;
+      lastTapX = upX;
+      lastTapY = upY;
+    },
+    { passive: true },
+  );
 
   // Blur thread immediately when window loses focus if discreetBlur is on.
   window.addEventListener("blur", async () => {
