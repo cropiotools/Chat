@@ -452,7 +452,7 @@ def test_session_idle_and_absolute_expiry_and_rotation_l06(app):
     if old_raw_sid and new_raw_sid:
         client.set_cookie("__Host-sid", old_raw_sid, domain="localhost")
         assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
-        assert client.get("/lock", base_url="https://localhost:5000").status_code == 200
+        assert client.get("/settings", base_url="https://localhost:5000").status_code == 200
         client.set_cookie("__Host-sid", new_raw_sid, domain="localhost")
 
     # Active navigation /chat (>30s throttle) extends idle_expires_at back to ~30 min.

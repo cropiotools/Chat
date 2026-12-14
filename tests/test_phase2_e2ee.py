@@ -215,7 +215,16 @@ def test_phase2_screens_and_lock_panic_privacy(app):
         assert b"<title>Duet</title>" in r.data
         assert b"favicon.svg" in r.data
 
-    # Lock and panic screens must contain no product name and no user names.
+    # PWA manifest exposes Web Share Target + CSP allows manifest-src 'self'.
+    mf = oc.get("/manifest.webmanifest", base_url="https://localhost:5000")
+    assert mf.status_code == 200
+    assert "manifest-src 'self'" in mf.headers["Content-Security-Policy"]
+    mf_json = mf.get_json()
+    assert mf_json["share_target"]["action"] == "/chat"
+    assert mf_json["share_target"]["params"]["url"] == "share_url"
+    assert oc.get("/chat?share_url=https://www.instagram.com/reel/abc/", base_url="https://localhost:5000").status_code == 200
+
+    # Lock and panic screens must contain no product name and no user names, and lock the active session.
     lock_r = oc.get("/lock", base_url="https://localhost:5000")
     assert lock_r.status_code == 200
     assert b"<title>Untitled</title>" in lock_r.data
@@ -233,15 +242,7 @@ def test_phase2_screens_and_lock_panic_privacy(app):
     assert b"Untitled note" in panic_r.data
     assert b"Duet" not in panic_r.data
     assert b"Aditi" not in panic_r.data
-
-    # PWA manifest exposes Web Share Target + CSP allows manifest-src 'self'.
-    mf = oc.get("/manifest.webmanifest", base_url="https://localhost:5000")
-    assert mf.status_code == 200
-    assert "manifest-src 'self'" in mf.headers["Content-Security-Policy"]
-    mf_json = mf.get_json()
-    assert mf_json["share_target"]["action"] == "/chat"
-    assert mf_json["share_target"]["params"]["url"] == "share_url"
-    assert oc.get("/chat?share_url=https://www.instagram.com/reel/abc/", base_url="https://localhost:5000").status_code == 200
+    assert oc.get("/chat", base_url="https://localhost:5000").status_code == 302
 
     # Unauthenticated client gets uniform 404 on chat/verify/settings/messages.
     anon = app.test_client()

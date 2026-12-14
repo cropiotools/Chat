@@ -19,6 +19,7 @@ from app.models.device import Device
 from app.models.messaging import Attachment, BackupVersion, Conversation, ConversationMember, MessageEnvelope
 from app.security.decorators import require_auth
 from app.security.entry_gate import has_valid_entry_gate
+from app.security.session_auth import load_active_session
 from app.security.errors import uniform_404
 
 messages_bp = Blueprint("messages", __name__)
@@ -120,6 +121,9 @@ def verify_page():
 @require_auth(require_trusted_device=False, allow_locked=True)
 def lock_page():
     """S08 Lock screen — zero product name, zero person names, zero chat text."""
+    if g.current_session.locked_at is None:
+        g.current_session.locked_at = datetime.now(timezone.utc)
+        db.session.commit()
     has_vault = db.session.get(AccountVault, g.current_account.id) is not None
     return render_template("chat/lock.html", has_vault=has_vault)
 
@@ -471,6 +475,11 @@ def panic_page():
     """S09 Panic screen — plain light 'Untitled note', zero product name."""
     if not has_valid_entry_gate():
         return uniform_404()
+    cookie_name = current_app.config.get("SESSION_COOKIE_NAME", "__Host-sid")
+    sess, _ = load_active_session(request.cookies.get(cookie_name), touch_idle=False)
+    if sess is not None and sess.locked_at is None:
+        sess.locked_at = datetime.now(timezone.utc)
+        db.session.commit()
     resp = make_response(render_template("chat/panic.html", theme="light", color_scheme="only light"))
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Pragma"] = "no-cache"
