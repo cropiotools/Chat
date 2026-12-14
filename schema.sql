@@ -157,7 +157,8 @@ CREATE TABLE sessions (
   user_agent_hash     bytea,
   ip_prefix           cidr,
   revoked_at          timestamptz,
-  revoke_reason       text
+  revoke_reason       text,
+  locked_at           timestamptz
 );
 CREATE INDEX sessions_account_idx ON sessions (account_id) WHERE revoked_at IS NULL;
 CREATE UNIQUE INDEX sessions_one_per_device ON sessions (device_id) WHERE revoked_at IS NULL;

@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import wraps
 from typing import Callable
 
-from flask import current_app, g, jsonify, make_response, request
+from flask import current_app, g, jsonify, make_response, redirect, request
 
 from app.extensions import db
 from app.models.account import Account
@@ -31,6 +31,7 @@ def require_auth(
     require_csrf: bool = True,
     require_step_up: bool = False,
     touch_idle: bool = True,
+    allow_locked: bool = False,
 ) -> Callable:
     """Enforce entry gate, server session, approved account, device trust, CSRF, and step-up."""
 
@@ -56,6 +57,11 @@ def require_auth(
                 return uniform_404()
             if role is not None and account.role != role:
                 return uniform_404()
+
+            if not allow_locked and sess.locked_at is not None:
+                if request.path.startswith("/v1/"):
+                    return jsonify({"error": "Session is locked.", "locked": True}), 423
+                return redirect("/lock")
 
             if require_csrf and request.method in _UNSAFE_METHODS:
                 if not verify_csrf_and_origin(sess):

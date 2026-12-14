@@ -25,7 +25,7 @@ def on_connect(_auth=None):
 
     cookie_name = current_app.config.get("SESSION_COOKIE_NAME", "__Host-sid")
     sess, _needs_rot = load_active_session(request.cookies.get(cookie_name))
-    if sess is None:
+    if sess is None or sess.locked_at is not None:
         return False
 
     acc = db.session.get(Account, sess.account_id)

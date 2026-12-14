@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, Response, current_app, g, jsonify, render_template, request, send_from_directory, stream_with_context
+from flask import Blueprint, Response, current_app, g, jsonify, make_response, render_template, request, send_from_directory, stream_with_context
 from sqlalchemy import delete, func, select
 
 from app.extensions import db, limiter, socketio
@@ -117,7 +117,7 @@ def verify_page():
 
 
 @messages_bp.get("/lock")
-@require_auth(require_trusted_device=False)
+@require_auth(require_trusted_device=False, allow_locked=True)
 def lock_page():
     """S08 Lock screen — zero product name, zero person names, zero chat text."""
     has_vault = db.session.get(AccountVault, g.current_account.id) is not None
@@ -471,7 +471,10 @@ def panic_page():
     """S09 Panic screen — plain light 'Untitled note', zero product name."""
     if not has_valid_entry_gate():
         return uniform_404()
-    return render_template("chat/panic.html", theme="light", color_scheme="only light")
+    resp = make_response(render_template("chat/panic.html", theme="light", color_scheme="only light"))
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 @messages_bp.get("/settings")

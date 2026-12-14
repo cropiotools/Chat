@@ -532,3 +532,54 @@ def test_enroll_page_and_p256_webcrypto_device_signature(app):
 
     assert _verify_device_signature(pub_uncompressed, challenge, _b64u(raw_p1363_sig)) is True
     assert _verify_device_signature(pub_uncompressed, b"wrong", _b64u(raw_p1363_sig)) is False
+
+
+def test_server_session_lock_blocks_routes_until_unlock(app):
+    app.config["ALLOWED_ORIGINS"] = ("https://localhost:5000",)
+    app.config["WEBAUTHN_ORIGIN"] = "https://localhost:5000"
+    app.config["WEBAUTHN_RP_ID"] = "localhost"
+
+    runner = app.test_cli_runner()
+    res = runner.invoke(args=["create-owner", "--name", "Aditi"])
+    owner_token = _extract_bootstrap_token(res.output)
+
+    client = app.test_client()
+    pk = VirtualPasskey()
+    sk = SigningKey.generate()
+    lr = _enroll_and_login(
+        client,
+        display_name="Aditi",
+        enrollment_token=owner_token,
+        passkey=pk,
+        device_sk=sk,
+        identity_pub=b"id-pub-lock",
+    )
+    csrf = lr.get_json()["csrf_token"]
+    client.post(
+        "/v1/devices/first",
+        headers={"X-CSRF-Token": csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
+
+    # Lock server session: protected pages redirect to /lock and APIs return 423.
+    lk = client.post(
+        "/v1/auth/lock",
+        headers={"X-CSRF-Token": csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert lk.status_code == 200 and lk.get_json()["locked"] is True
+    assert client.get("/v1/auth/session", base_url="https://localhost:5000").get_json()["locked"] is True
+    for page in ("/chat", "/settings", "/devices", "/owner/accounts"):
+        r = client.get(page, base_url="https://localhost:5000")
+        assert r.status_code == 302
+        assert r.headers["Location"].endswith("/lock")
+    api_r = client.get("/v1/messages", base_url="https://localhost:5000")
+    assert api_r.status_code == 423
+    assert api_r.get_json()["locked"] is True
+
+    # /lock itself remains accessible and passkey step-up unlocks the session.
+    assert client.get("/lock", base_url="https://localhost:5000").status_code == 200
+    _step_up(client, csrf, pk)
+    assert client.get("/v1/auth/session", base_url="https://localhost:5000").get_json()["locked"] is False
+    assert client.get("/chat", base_url="https://localhost:5000").status_code == 200

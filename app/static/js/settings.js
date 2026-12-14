@@ -1,6 +1,6 @@
 // Settings page (S15): discreet mode, theme, idle lock timeout, and disappearing messages.
 
-import { loadPrefs, savePrefs } from "./session_ui.js?v=20261214c";
+import { loadPrefs, savePrefs } from "./session_ui.js?v=20261214e";
 
 const hideToggle = document.getElementById("set-hide");
 const blurToggle = document.getElementById("set-blur");

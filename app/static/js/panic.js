@@ -61,6 +61,11 @@ function markDirty() {
     statusEl.textContent = "Unsaved";
     statusEl.classList.remove("is-saved");
   }
+  enforceServerLockOnPanic();
+  window.addEventListener("pageshow", () => {
+    enforceServerLockOnPanic();
+  });
+
   updateWordCount();
 }
 
@@ -117,8 +122,24 @@ function createTaskRow(task, focusNew = false) {
   if (focusNew) inp.focus();
 }
 
+async function enforceServerLockOnPanic() {
+  try {
+    const r = await fetch("/v1/auth/session", { cache: "no-store" });
+    if (!r.ok) return;
+    const body = await r.json().catch(() => null);
+    if (!body || !body.csrf_token || body.locked) return;
+    await fetch("/v1/auth/lock", {
+      method: "POST",
+      keepalive: true,
+      headers: { "X-CSRF-Token": body.csrf_token },
+    });
+  } catch (_e) {
+    // Silent on unauthenticated or offline /panic loads.
+  }
+}
+
 function openLockScreen() {
-  window.location.assign("/lock");
+  window.location.replace("/lock");
 }
 
 function initPanicScratchpad() {
@@ -206,6 +227,11 @@ function initPanicScratchpad() {
       lastStatusTap = now;
     });
   }
+
+  enforceServerLockOnPanic();
+  window.addEventListener("pageshow", () => {
+    enforceServerLockOnPanic();
+  });
 
   updateWordCount();
 }

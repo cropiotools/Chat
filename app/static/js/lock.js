@@ -19,17 +19,38 @@ function bufToB64u(buf) {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-async function getSessionCsrf() {
-  const sResp = await fetch("/v1/auth/session");
+async function getSessionInfo() {
+  const sResp = await fetch("/v1/auth/session", { cache: "no-store" });
   if (sResp.status === 404) {
-    window.location.assign("/signin?state=expired");
+    window.location.replace("/signin?state=expired");
     return null;
   }
-  const sData = await sResp.json();
-  return sData.csrf_token;
+  return sResp.json();
 }
 
-getSessionCsrf().catch(() => null);
+async function getSessionCsrf() {
+  const sData = await getSessionInfo();
+  return sData ? sData.csrf_token : null;
+}
+
+async function enforceServerLock() {
+  try {
+    const sData = await getSessionInfo();
+    if (!sData || !sData.csrf_token || sData.locked) return;
+    await fetch("/v1/auth/lock", {
+      method: "POST",
+      keepalive: true,
+      headers: { "X-CSRF-Token": sData.csrf_token },
+    });
+  } catch (_e) {
+    // Ignore transient errors while offline.
+  }
+}
+
+enforceServerLock();
+window.addEventListener("pageshow", () => {
+  enforceServerLock();
+});
 
 if (btn) {
   btn.addEventListener("click", async () => {
@@ -67,7 +88,7 @@ if (btn) {
         }),
       });
       if (verResp.ok) {
-        window.location.assign("/chat");
+        window.location.replace("/chat");
       } else if (errSlot) {
         errSlot.textContent = "Unlock failed.";
       }
@@ -107,7 +128,7 @@ if (ppForm && ppInput) {
       });
       if (vResp.ok) {
         ppInput.value = "";
-        window.location.assign("/chat");
+        window.location.replace("/chat");
         return;
       }
       const errData = await vResp.json().catch(() => ({}));

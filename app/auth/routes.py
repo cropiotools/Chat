@@ -534,7 +534,7 @@ def complete_first_device_setup():
 
 
 @auth_bp.post("/v1/auth/logout")
-@require_auth(require_trusted_device=False)
+@require_auth(require_trusted_device=False, allow_locked=True)
 def logout():
     from app.messages.routes import mark_account_device_offline
 
@@ -553,7 +553,7 @@ def logout():
 
 
 @auth_bp.get("/v1/auth/session")
-@require_auth(require_trusted_device=False, touch_idle=False)
+@require_auth(require_trusted_device=False, touch_idle=False, allow_locked=True)
 def session_status():
     sess = g.current_session
     acc = g.current_account
@@ -570,6 +570,7 @@ def session_status():
                 "id": str(dev.id),
                 "state": dev.state,
             },
+            "locked": sess.locked_at is not None,
             "idle_expires_at": _as_utc(sess.idle_expires_at).isoformat(),
             "absolute_expires_at": _as_utc(sess.absolute_expires_at).isoformat(),
             "csrf_token": g.csrf_token or derive_session_csrf_token(sess.id_hash),
@@ -577,8 +578,21 @@ def session_status():
     )
 
 
+@auth_bp.post("/v1/auth/lock")
+@require_auth(require_trusted_device=False, touch_idle=False, allow_locked=True)
+def lock_session():
+    """Lock the current server-side session so Back/Forward navigation cannot view protected pages."""
+    from app.messages.routes import mark_account_device_offline
+
+    if g.current_session.locked_at is None:
+        g.current_session.locked_at = datetime.now(timezone.utc)
+    mark_account_device_offline(g.current_account.id, g.current_device.id)
+    db.session.commit()
+    return jsonify({"ok": True, "locked": True}), 200
+
+
 @auth_bp.post("/v1/auth/step-up/options")
-@require_auth(require_trusted_device=False)
+@require_auth(require_trusted_device=False, allow_locked=True)
 def step_up_options():
     acc = g.current_account
     allow = [PublicKeyCredentialDescriptor(id=c.credential_id) for c in acc.credentials]
@@ -599,7 +613,7 @@ def step_up_options():
 
 
 @auth_bp.post("/v1/auth/step-up")
-@require_auth(require_trusted_device=False)
+@require_auth(require_trusted_device=False, allow_locked=True)
 def step_up_verify():
     data = request.get_json(silent=True) or {}
     chg = consume_challenge("webauthn_stepup", data.get("challenge_id"))
@@ -641,6 +655,7 @@ def step_up_verify():
 
     cred.sign_count = verified.new_sign_count
     cred.last_used_at = datetime.now(timezone.utc)
+    g.current_session.locked_at = None
     record_step_up(g.current_account.id, g.current_session)
     db.session.commit()
     return jsonify({"ok": True}), 200
@@ -832,7 +847,7 @@ def passphrase_login():
 
 
 @auth_bp.post("/v1/auth/unlock/params")
-@require_auth(require_trusted_device=False)
+@require_auth(require_trusted_device=False, allow_locked=True)
 @limiter.limit("10 per minute")
 def unlock_passphrase_params():
     """Return current account's KDF salt so /lock can derive auth_proof in the browser."""
@@ -843,7 +858,7 @@ def unlock_passphrase_params():
 
 
 @auth_bp.post("/v1/auth/unlock/passphrase")
-@require_auth(require_trusted_device=False)
+@require_auth(require_trusted_device=False, allow_locked=True)
 @limiter.limit("5 per 5 minutes")
 def unlock_passphrase():
     """Verify master passphrase on the lock screen (does NOT grant WebAuthn step-up)."""
@@ -870,6 +885,7 @@ def unlock_passphrase():
         )
         return jsonify({"error": "Passphrase did not match."}), 401
 
+    g.current_session.locked_at = None
     log_audit_event(
         "unlock_passphrase_success",
         "success",

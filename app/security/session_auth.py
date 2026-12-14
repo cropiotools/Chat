@@ -93,6 +93,7 @@ def create_server_session(
         rotated_from=rotated_from,
         user_agent_hash=_ua_hash(),
         ip_prefix=_ip_prefix(request.remote_addr),
+        locked_at=None,
     )
     db.session.add(sess)
     return raw_sid, raw_csrf, sess
@@ -183,6 +184,7 @@ def rotate_server_session(
         rotated_from=old_sess.id_hash,
         user_agent_hash=_ua_hash(),
         ip_prefix=_ip_prefix(request.remote_addr),
+        locked_at=_as_utc(old_sess.locked_at) if old_sess.locked_at else None,
     )
     db.session.add(new_sess)
     return raw_sid, raw_csrf, new_sess

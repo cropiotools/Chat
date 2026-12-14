@@ -53,6 +53,9 @@ class Session(db.Model):
         DateTime(timezone=True), nullable=True
     )
     revoke_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     __table_args__ = (
         Index(

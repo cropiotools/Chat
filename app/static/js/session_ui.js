@@ -87,16 +87,49 @@ function clearVisibleMessages() {
   }
 }
 
-function triggerLock() {
-  clearVisibleMessages();
-  if (channel) channel.postMessage({ type: "lock" });
-  window.location.assign("/lock");
+function readShellCsrf() {
+  const shell = document.querySelector(".shell");
+  return shell?.dataset.csrf || document.getElementById("sidebar-logout-btn")?.dataset.csrf || "";
 }
 
-function triggerPanic() {
+async function postServerLock() {
+  try {
+    let csrf = readShellCsrf();
+    if (!csrf) {
+      const s = await fetch("/v1/auth/session", { cache: "no-store" });
+      if (s.ok) {
+        const d = await s.json().catch(() => ({}));
+        csrf = d.csrf_token || "";
+      }
+    }
+    if (!csrf) return;
+    await Promise.race([
+      fetch("/v1/auth/lock", {
+        method: "POST",
+        keepalive: true,
+        headers: { "X-CSRF-Token": csrf },
+      }).catch(() => null),
+      new Promise((resolve) => setTimeout(resolve, 250)),
+    ]);
+  } catch (_e) {
+    // Ignore offline lock POST errors; client still navigates immediately.
+  }
+}
+
+async function triggerLock() {
   clearVisibleMessages();
+  document.body.classList.add("window-blurred");
+  if (channel) channel.postMessage({ type: "lock" });
+  await postServerLock();
+  window.location.replace("/lock");
+}
+
+async function triggerPanic() {
+  clearVisibleMessages();
+  document.body.classList.add("window-blurred");
   if (channel) channel.postMessage({ type: "panic" });
-  window.location.assign("/panic");
+  await postServerLock();
+  window.location.replace("/panic");
 }
 
 async function initSessionUI() {
@@ -107,9 +140,9 @@ async function initSessionUI() {
 
   if (channel) {
     channel.onmessage = async (ev) => {
-      if (ev.data?.type === "lock") window.location.assign("/lock");
-      if (ev.data?.type === "panic") window.location.assign("/panic");
-      if (ev.data?.type === "logout") window.location.assign("/signin");
+      if (ev.data?.type === "lock") window.location.replace("/lock");
+      if (ev.data?.type === "panic") window.location.replace("/panic");
+      if (ev.data?.type === "logout") window.location.replace("/signin");
       if (ev.data?.type === "prefs") applyPrefs(await loadPrefs());
     };
   }
@@ -232,13 +265,19 @@ async function initSessionUI() {
   let idleDeadlineMs = null;
   async function refreshSessionTimer() {
     try {
-      const r = await fetch("/v1/auth/session");
+      const r = await fetch("/v1/auth/session", { cache: "no-store" });
       if (r.status === 404) {
-        window.location.assign("/signin?state=expired");
+        window.location.replace("/signin?state=expired");
         return;
       }
       if (!r.ok) return;
       const body = await r.json();
+      if (body.locked) {
+        clearVisibleMessages();
+        document.body.classList.add("window-blurred");
+        window.location.replace("/lock");
+        return;
+      }
       idleDeadlineMs = new Date(body.idle_expires_at).getTime();
       const shell = document.querySelector(".shell");
       if (shell && body.csrf_token) shell.dataset.csrf = body.csrf_token;
@@ -268,8 +307,21 @@ async function initSessionUI() {
     if (rem === 0) window.location.assign("/signin?state=expired");
   }
 
-  window.addEventListener("pageshow", (ev) => {
-    if (ev.persisted) refreshSessionTimer();
+  window.addEventListener("pagehide", () => {
+    clearVisibleMessages();
+    document.body.classList.add("window-blurred");
+  });
+  window.addEventListener("pageshow", async (ev) => {
+    const navEntry = performance.getEntriesByType?.("navigation")?.[0];
+    const isHistoryNav = Boolean(ev.persisted || navEntry?.type === "back_forward");
+    if (isHistoryNav) {
+      clearVisibleMessages();
+      document.body.classList.add("window-blurred");
+      await refreshSessionTimer();
+      document.body.classList.remove("window-blurred");
+    } else {
+      refreshSessionTimer();
+    }
   });
   window.addEventListener("duet:session-activity", () => {
     refreshSessionTimer();

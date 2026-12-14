@@ -21,7 +21,7 @@ import {
   toB64u,
   verifyDeviceListSignature,
 } from "./crypto.js";
-import { loadPrefs, resolveDisplayName } from "./session_ui.js?v=20261214c";
+import { loadPrefs, resolveDisplayName } from "./session_ui.js?v=20261214e";
 
 const shell = document.querySelector(".shell");
 const threadEl = document.getElementById("chat-thread");
