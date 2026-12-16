@@ -391,7 +391,9 @@ img, svg { display: inline-block; vertical-align: middle; }
   background: var(--surface-2);
   font-size: var(--fs-13);
 }
-.note > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.note > span, .note__body { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.panicguide { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--fs-13); line-height: 1.45; }
+.panicguide b { color: var(--text); font-weight: 600; }
 .note .icon { margin-top: 1px; }
 .note--ok .icon     { color: var(--success); }
 .note--warn .icon   { color: var(--warning); }
