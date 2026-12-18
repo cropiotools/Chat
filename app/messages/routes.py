@@ -183,6 +183,17 @@ def _sync_partner_last_seen_cache(partner: Account | None) -> None:
         return
     p_key = str(partner.id)
     p_db = _as_utc(partner.last_seen_at) if getattr(partner, "last_seen_at", None) else None
+    if p_db is None:
+        with _STREAM_COND:
+            has_mem = _ACCOUNT_LAST_SEEN.get(p_key) is not None
+        if not has_mem:
+            from app.models.security import Session
+
+            sess_ts = db.session.scalar(
+                select(func.max(Session.last_seen_at)).where(Session.account_id == partner.id)
+            )
+            if sess_ts is not None:
+                p_db = _as_utc(sess_ts)
     p_show = bool(getattr(partner, "show_last_seen", True))
     with _STREAM_COND:
         _ACCOUNT_SHOW_LAST_SEEN[p_key] = p_show
