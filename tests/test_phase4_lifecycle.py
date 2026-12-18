@@ -671,5 +671,27 @@ def test_delivery_read_watermarks_and_online_presence(app):
         ).status_code
         == 200
     )
-    assert oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_online"] is False
+    o_after_logout = oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()
+    assert o_after_logout["partner_online"] is False
+    # Last seen is ON by default and returns an ISO timestamp once partner goes offline.
+    assert o_after_logout["partner_last_seen"] is not None
+
+    # Disabling Share last seen hides partner_last_seen; re-enabling restores it.
+    assert oc.get("/v1/conversations/current", base_url="https://localhost:5000").get_json()["self"]["show_last_seen"] is True
+    off_ls = oc.post(
+        "/v1/account/last-seen",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        json={"show_last_seen": False},
+        base_url="https://localhost:5000",
+    )
+    assert off_ls.status_code == 200 and off_ls.get_json()["show_last_seen"] is False
+    assert oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_last_seen"] is None
+    on_ls = oc.post(
+        "/v1/account/last-seen",
+        headers={"X-CSRF-Token": o_csrf, "Origin": "https://localhost:5000"},
+        json={"show_last_seen": True},
+        base_url="https://localhost:5000",
+    )
+    assert on_ls.status_code == 200 and on_ls.get_json()["show_last_seen"] is True
+    assert oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_last_seen"] is not None
 

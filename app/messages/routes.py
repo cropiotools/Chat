@@ -153,10 +153,58 @@ _PRESENCE_TTL_SECONDS = 15.0
 _PRESENCE_STREAM_GRACE_SECONDS = 5.0
 _ACTIVE_STREAM_IDS: dict[tuple[str, str], dict[str, set[str]]] = {}
 _DEVICE_PRESENCE_UNTIL: dict[tuple[str, str, str], float] = {}
+_ACCOUNT_LAST_SEEN: dict[str, datetime] = {}
+_ACCOUNT_SHOW_LAST_SEEN: dict[str, bool] = {}
 
 _STREAM_LOCK = threading.Lock()
 _STREAM_COND = threading.Condition(_STREAM_LOCK)
 _STREAM_STATE: dict[str, _ConvStreamState] = {}
+
+
+def _record_account_last_seen(account: Account, *, force: bool = False) -> bool:
+    """Update cached and persisted last_seen_at (throttled to 30s unless forced)."""
+    now = datetime.now(timezone.utc)
+    acc_key = str(account.id)
+    show_flag = bool(getattr(account, "show_last_seen", True))
+    with _STREAM_COND:
+        prev_mem = _ACCOUNT_LAST_SEEN.get(acc_key)
+        if prev_mem is None or now > prev_mem:
+            _ACCOUNT_LAST_SEEN[acc_key] = now
+        _ACCOUNT_SHOW_LAST_SEEN[acc_key] = show_flag
+    prev_db = _as_utc(account.last_seen_at) if getattr(account, "last_seen_at", None) else None
+    if force or prev_db is None or (now - prev_db) >= timedelta(seconds=30):
+        account.last_seen_at = now
+        return True
+    return False
+
+
+def _sync_partner_last_seen_cache(partner: Account | None) -> None:
+    if partner is None:
+        return
+    p_key = str(partner.id)
+    p_db = _as_utc(partner.last_seen_at) if getattr(partner, "last_seen_at", None) else None
+    p_show = bool(getattr(partner, "show_last_seen", True))
+    with _STREAM_COND:
+        _ACCOUNT_SHOW_LAST_SEEN[p_key] = p_show
+        if p_db is not None:
+            prev_mem = _ACCOUNT_LAST_SEEN.get(p_key)
+            if prev_mem is None or p_db > prev_mem:
+                _ACCOUNT_LAST_SEEN[p_key] = p_db
+
+
+def _visible_last_seen_iso(viewer: Account | None, partner: Account | None) -> str | None:
+    """Return partner last_seen ISO timestamp only when both accounts allow sharing last seen."""
+    if viewer is None or partner is None:
+        return None
+    v_show = bool(getattr(viewer, "show_last_seen", True))
+    p_show = bool(getattr(partner, "show_last_seen", True))
+    _sync_partner_last_seen_cache(partner)
+    with _STREAM_COND:
+        _ACCOUNT_SHOW_LAST_SEEN[str(viewer.id)] = v_show
+        best = _ACCOUNT_LAST_SEEN.get(str(partner.id))
+    if not (v_show and p_show) or best is None:
+        return None
+    return best.isoformat()
 
 
 def _is_account_online_locked(conv_key: str, acc_key: str, now: float | None = None) -> bool:
@@ -220,10 +268,12 @@ def _mark_device_offline(
 
 
 def mark_account_device_offline(account_id: uuid.UUID, device_id: uuid.UUID) -> None:
-    """Clear presence immediately when an account signs out of a device."""
+    """Clear presence immediately when an account signs out or locks a device."""
     acc_key, dev_key = str(account_id), str(device_id)
     now = time.monotonic()
+    utc_now = datetime.now(timezone.utc)
     with _STREAM_COND:
+        _ACCOUNT_LAST_SEEN[acc_key] = utc_now
         conv_keys = (
             {ck for (ck, ak) in _ACTIVE_STREAM_IDS if ak == acc_key}
             | {ck for (ck, ak, _dk) in _DEVICE_PRESENCE_UNTIL if ak == acc_key}
@@ -280,10 +330,13 @@ def signal_call_event(conv_id: uuid.UUID, actor_account_id: uuid.UUID, call_id: 
 @require_auth(require_trusted_device=True, touch_idle=False)
 def stream_events():
     """Real-time content-free SSE wakeup stream for messages, typing, receipts, and presence."""
-    conv, _partner = _get_conv_and_partner_readonly(g.current_account)
+    conv, partner = _get_conv_and_partner_readonly(g.current_account)
     conv_key = str(conv.id)
     self_acc_id = str(g.current_account.id)
     self_dev_id = str(g.current_device.id)
+    if _record_account_last_seen(g.current_account, force=False):
+        db.session.commit()
+    _sync_partner_last_seen_cache(partner)
     is_testing = bool(current_app.config.get("TESTING"))
     stream_ttl = 0.2 if is_testing else 25.0
     stream_uid = uuid.uuid4().hex
@@ -340,8 +393,11 @@ def stream_events():
                         last_p = st.presence_seq
                         if st.presence_actor_id and st.presence_actor_id != self_acc_id:
                             online_now = _is_account_online_locked(conv_key, st.presence_actor_id)
+                            allow_ls = _ACCOUNT_SHOW_LAST_SEEN.get(self_acc_id, True) and _ACCOUNT_SHOW_LAST_SEEN.get(st.presence_actor_id, True)
+                            ls_dt = _ACCOUNT_LAST_SEEN.get(st.presence_actor_id) if allow_ls else None
                             events_out.append(
-                                f"event: update\ndata: {json.dumps({'type': 'presence', 'online': online_now})}\n\n"
+                                "event: update\n"
+                                f"data: {json.dumps({'type': 'presence', 'online': online_now, 'last_seen_at': ls_dt.isoformat() if ls_dt else None})}\n\n"
                             )
                     if st.call_seq > last_c:
                         last_c = st.call_seq
@@ -372,6 +428,7 @@ def stream_events():
                         now + _PRESENCE_STREAM_GRACE_SECONDS,
                     )
                 if not _is_account_online_locked(conv_key, self_acc_id, now):
+                    _ACCOUNT_LAST_SEEN[self_acc_id] = datetime.now(timezone.utc)
                     _bump_presence_locked(conv_key, self_acc_id)
 
     resp = Response(_gen(), mimetype="text/event-stream")
@@ -497,6 +554,7 @@ def settings_page():
         account=g.current_account,
         conversation_id=str(conv.id),
         disappear_after_seconds=disappear,
+        show_last_seen=bool(getattr(g.current_account, "show_last_seen", True)),
     )
 
 
@@ -530,12 +588,14 @@ def current_conversation():
                 "id": str(g.current_account.id),
                 "display_name": g.current_account.display_name,
                 "device_id": str(g.current_device.id),
+                "show_last_seen": bool(getattr(g.current_account, "show_last_seen", True)),
             },
             "partner": (
                 {
                     "id": str(partner.id),
                     "display_name": partner.display_name,
                     "role": partner.role,
+                    "last_seen_at": _visible_last_seen_iso(g.current_account, partner),
                 }
                 if partner
                 else None
@@ -599,6 +659,7 @@ def list_messages():
 
     _mark_presence(conv.id, g.current_account.id, g.current_device.id)
     now = datetime.now(timezone.utc)
+    changed_ls = _record_account_last_seen(g.current_account, force=False)
     rows = db.session.execute(
         select(MessageEnvelope, Device, Account)
         .join(Device, MessageEnvelope.sender_device_id == Device.id)
@@ -630,6 +691,7 @@ def list_messages():
         }
         for env, _dev, acc in rows
     ]
+    committed = False
     if items:
         caller_delivered = _resolve_group_max_seq(
             conv.id,
@@ -639,6 +701,7 @@ def list_messages():
         if caller_delivered > (member.last_delivered_seq or 0):
             member.last_delivered_seq = caller_delivered
             db.session.commit()
+            committed = True
             _signal_conv(
                 conv.id,
                 "receipt",
@@ -646,6 +709,8 @@ def list_messages():
                 delivered_seq=int(member.last_delivered_seq or 0),
                 read_seq=int(member.last_read_seq or 0),
             )
+    if changed_ls and not committed:
+        db.session.commit()
 
     partner_member = (
         db.session.get(ConversationMember, (conv.id, partner.id))
@@ -659,6 +724,7 @@ def list_messages():
             "next_cursor": next_cursor,
             "partner_typing": _is_partner_typing(conv.id, partner),
             "partner_online": _is_account_online(conv.id, partner.id) if partner else False,
+            "partner_last_seen": _visible_last_seen_iso(g.current_account, partner),
             "partner_delivered_seq": int(partner_member.last_delivered_seq or 0) if partner_member else 0,
             "partner_read_seq": int(partner_member.last_read_seq or 0) if partner_member else 0,
         }
@@ -869,9 +935,30 @@ def set_presence_status():
     conv, _partner = _get_conv_and_partner_readonly(g.current_account)
     if online:
         _mark_presence(conv.id, g.current_account.id, g.current_device.id)
+        if _record_account_last_seen(g.current_account, force=False):
+            db.session.commit()
     else:
+        _record_account_last_seen(g.current_account, force=True)
+        db.session.commit()
         _mark_device_offline(conv.id, g.current_account.id, g.current_device.id)
     return jsonify({"ok": True}), 200
+
+
+@messages_bp.post("/v1/account/last-seen")
+@require_auth(require_trusted_device=True)
+@limiter.limit("30 per minute")
+def set_last_seen_visibility():
+    """Toggle whether this account shares its last_seen timestamp (mutual privacy rule)."""
+    data = request.get_json(silent=True) or {}
+    enabled = bool(data.get("show_last_seen", True))
+    g.current_account.show_last_seen = enabled
+    db.session.commit()
+    acc_key = str(g.current_account.id)
+    conv, _partner = _get_conv_and_partner_readonly(g.current_account)
+    with _STREAM_COND:
+        _ACCOUNT_SHOW_LAST_SEEN[acc_key] = enabled
+        _bump_presence_locked(str(conv.id), acc_key)
+    return jsonify({"ok": True, "show_last_seen": enabled}), 200
 
 
 @messages_bp.post("/v1/conversations/<uuid:conv_id>/disappearing")

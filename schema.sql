@@ -13,7 +13,9 @@ CREATE TABLE accounts (
   status        account_status NOT NULL DEFAULT 'pending',
   created_at    timestamptz NOT NULL DEFAULT now(),
   approved_at   timestamptz,
-  removed_at    timestamptz
+  removed_at    timestamptz,
+  last_seen_at  timestamptz,
+  show_last_seen boolean NOT NULL DEFAULT true
 );
 -- Unique names (case-insensitive) among active accounts
 CREATE UNIQUE INDEX accounts_name_uq ON accounts (lower(display_name)) WHERE status <> 'removed';

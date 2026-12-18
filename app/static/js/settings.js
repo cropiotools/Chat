@@ -6,6 +6,7 @@ const hideToggle = document.getElementById("set-hide");
 const blurToggle = document.getElementById("set-blur");
 const titleToggle = document.getElementById("set-title");
 const hideNamesToggle = document.getElementById("set-hidenames");
+const lastSeenToggle = document.getElementById("set-last-seen");
 const notifToggle = document.getElementById("set-notif");
 const notifSoundToggle = document.getElementById("set-notifsound");
 const autopreviewToggle = document.getElementById("set-autopreview");
@@ -65,6 +66,28 @@ hideToggle?.addEventListener("change", () => savePrefs({ discreetHide: hideToggl
 blurToggle?.addEventListener("change", () => savePrefs({ discreetBlur: blurToggle.checked }));
 titleToggle?.addEventListener("change", () => savePrefs({ neutralTitle: titleToggle.checked }));
 hideNamesToggle?.addEventListener("change", () => savePrefs({ hideNames: hideNamesToggle.checked }));
+lastSeenToggle?.addEventListener("change", async () => {
+  const csrf = shell ? shell.dataset.csrf || "" : "";
+  const nextVal = Boolean(lastSeenToggle.checked);
+  try {
+    const r = await fetch("/v1/account/last-seen", {
+      method: "POST",
+      headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+      body: JSON.stringify({ show_last_seen: nextVal }),
+    });
+    if (!r.ok) {
+      lastSeenToggle.checked = !nextVal;
+      if (statusSlot) statusSlot.textContent = "Could not update last seen visibility.";
+    } else if (statusSlot) {
+      statusSlot.textContent = nextVal
+        ? "Last seen sharing enabled."
+        : "Last seen sharing disabled.";
+    }
+  } catch (_e) {
+    lastSeenToggle.checked = !nextVal;
+    if (statusSlot) statusSlot.textContent = "Could not update last seen visibility.";
+  }
+});
 saveAliasesBtn?.addEventListener("click", async () => {
   const selfAlias = (selfAliasInput?.value || "").trim().slice(0, 32);
   const partnerAlias = (partnerAliasInput?.value || "").trim().slice(0, 32);

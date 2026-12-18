@@ -538,6 +538,7 @@ def complete_first_device_setup():
 def logout():
     from app.messages.routes import mark_account_device_offline
 
+    g.current_account.last_seen_at = datetime.now(timezone.utc)
     mark_account_device_offline(g.current_account.id, g.current_device.id)
     revoke_session(g.current_session, "logout")
     log_audit_event(
@@ -586,6 +587,7 @@ def lock_session():
 
     if g.current_session.locked_at is None:
         g.current_session.locked_at = datetime.now(timezone.utc)
+    g.current_account.last_seen_at = datetime.now(timezone.utc)
     mark_account_device_offline(g.current_account.id, g.current_device.id)
     db.session.commit()
     return jsonify({"ok": True, "locked": True}), 200

@@ -123,6 +123,7 @@ let convState = null;
 let lastCursor = 0;
 let pollCount = 0;
 let partnerOnline = false;
+let partnerLastSeenIso = null;
 let partnerDeliveredSeq = 0;
 let partnerReadSeq = 0;
 let lastSentReadSeq = 0;
@@ -1451,14 +1452,34 @@ async function sendUnpinAction(item) {
   }
 }
 
-function updatePresenceUI(isOnline) {
+function formatLastSeenLabel(isoStr) {
+  if (!isoStr) return "Offline";
+  const ms = new Date(isoStr).getTime();
+  if (!Number.isFinite(ms) || ms <= 0) return "Offline";
+  const diffSec = Math.floor((Date.now() - ms) / 1000);
+  if (diffSec < 60) return "Last seen just now";
+  const dt = new Date(ms);
+  const timeStr = dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const dayLabel = formatDayLabel(dayKeyFromMs(ms));
+  if (dayLabel === "Today") return `Last seen today, ${timeStr}`;
+  if (dayLabel === "Yesterday") return `Last seen yesterday, ${timeStr}`;
+  const dateStr = dt.toLocaleDateString([], { day: "numeric", month: "short" });
+  return `Last seen ${dateStr}, ${timeStr}`;
+}
+
+function updatePresenceUI(isOnline, lastSeenIso) {
   partnerOnline = Boolean(isOnline);
+  if (lastSeenIso !== undefined) {
+    partnerLastSeenIso = lastSeenIso || null;
+  }
   if (presenceEl) {
     presenceEl.classList.toggle("presence--online", partnerOnline);
     presenceEl.classList.toggle("presence--offline", !partnerOnline);
   }
   if (presenceTextEl) {
-    presenceTextEl.textContent = partnerOnline ? "Online" : "Offline";
+    presenceTextEl.textContent = partnerOnline
+      ? "Online"
+      : formatLastSeenLabel(partnerLastSeenIso);
   }
 }
 
@@ -2594,7 +2615,7 @@ async function fetchNewMessages() {
       await idbSet("prefs", cursorStorageKey(), lastCursor);
     }
     updateTypingBanner(Boolean(data.partner_typing));
-    updatePresenceUI(Boolean(data.partner_online));
+    updatePresenceUI(Boolean(data.partner_online), data.partner_last_seen ?? null);
     const nextDeliv = Number(data.partner_delivered_seq || 0);
     const nextRead = Number(data.partner_read_seq || 0);
     if (nextDeliv > partnerDeliveredSeq || nextRead > partnerReadSeq) {
@@ -2784,6 +2805,9 @@ async function initChat() {
     syncRotatedCsrf(freshConvResp);
     convState = await freshConvResp.json();
   }
+  if (convState?.partner && !partnerOnline) {
+    updatePresenceUI(false, convState.partner.last_seen_at ?? null);
+  }
   window.dispatchEvent(new CustomEvent("duet:conv-ready", { detail: convState }));
   await checkPartnerTrust();
 
@@ -2844,7 +2868,7 @@ async function initChat() {
           if (payload.type === "typing") {
             updateTypingBanner(Boolean(payload.typing));
           } else if (payload.type === "presence") {
-            updatePresenceUI(Boolean(payload.online));
+            updatePresenceUI(Boolean(payload.online), payload.last_seen_at ?? null);
           } else if (payload.type === "receipt") {
             const dSeq = Number(payload.delivered_seq || 0);
             const rSeq = Number(payload.read_seq || 0);
@@ -2914,7 +2938,12 @@ async function initChat() {
 
   setInterval(() => {
     pollCount += 1;
-    if (pollCount % 30 === 0) refreshPinnedBar();
+    if (pollCount % 30 === 0) {
+      refreshPinnedBar();
+      if (!partnerOnline && partnerLastSeenIso) {
+        updatePresenceUI(false, partnerLastSeenIso);
+      }
+    }
     if (document.hidden && pollCount % 4 !== 0) return;
     if (sseLive && pollCount % 4 !== 0) return;
     fetchNewMessages();

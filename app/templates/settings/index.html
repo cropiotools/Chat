@@ -87,6 +87,16 @@
         <span class="switch__track"><span class="switch__thumb"></span></span>
       </label>
     </div>
+    <div class="setting-row">
+      <span class="setting-row__text" id="s15-l-lastseen">
+        <span class="setting-row__title">Share last seen</span>
+        <span class="setting-row__desc">Show when you were last active. Turning this off also hides your partner&rsquo;s last seen.</span>
+      </span>
+      <label class="switch" for="set-last-seen">
+        <input id="set-last-seen" class="switch__input" type="checkbox" role="switch" {% if show_last_seen is not defined or show_last_seen %}checked{% endif %} aria-labelledby="s15-l-lastseen">
+        <span class="switch__track"><span class="switch__thumb"></span></span>
+      </label>
+    </div>
     <div class="note" role="note" aria-label="Quick-hide panic guide">
       <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
       <div class="note__body">
@@ -175,5 +185,5 @@
 {% include "owner/_shell_end.html" %}
 {% endblock %}
 {% block scripts %}
-<script type="module" src="{{ url_for('static', filename='js/settings.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/settings.js', v='20261218') }}"></script>
 {% endblock %}
