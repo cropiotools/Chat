@@ -190,6 +190,15 @@ CREATE TABLE call_sessions (
 );
 CREATE INDEX call_sessions_conv_idx ON call_sessions (conversation_id, started_at DESC);
 
+-- ---------- ephemeral 24-hour last seen visit logs (auto-purged after 24h) ----------
+CREATE TABLE last_seen_logs (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  online_at   timestamptz NOT NULL DEFAULT now(),
+  offline_at  timestamptz
+);
+CREATE INDEX last_seen_logs_acc_idx ON last_seen_logs (account_id, online_at DESC);
+
 -- ---------- least-privilege application role (run once as a superuser; set a strong password via your secret manager) ----------
 -- CREATE ROLE messenger_app LOGIN PASSWORD '<from-secret-manager>';
 -- GRANT USAGE ON SCHEMA public TO messenger_app;

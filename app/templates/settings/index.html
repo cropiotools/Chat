@@ -97,6 +97,26 @@
         <span class="switch__track"><span class="switch__thumb"></span></span>
       </label>
     </div>
+    <details id="last-seen-logs-box" class="logsbox">
+      <summary class="logsbox__summary">
+        <span class="setting-row__text">
+          <span class="setting-row__title">Last seen logs</span>
+          <span class="setting-row__desc">Auto-deletes after 24 hours.</span>
+        </span>
+        <span class="logsbox__chev" aria-hidden="true">▾</span>
+      </summary>
+      <div class="logsbox__body">
+        <div class="logsbox__controls">
+          <select id="last-seen-filter" class="select" aria-label="Last seen log filter">
+            <option value="today" selected>All today&rsquo;s last seens</option>
+            <option value="last10">Last 10 last seens</option>
+          </select>
+          <button id="last-seen-refresh-btn" class="btn btn--outline fs-12" type="button">Refresh</button>
+        </div>
+        <p id="last-seen-logs-status" class="muted fs-12" role="status" aria-live="polite"></p>
+        <ul id="last-seen-logs-list" class="logslist" aria-label="Last seen activity"></ul>
+      </div>
+    </details>
     <div class="note" role="note" aria-label="Quick-hide panic guide">
       <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
       <div class="note__body">
@@ -185,5 +205,5 @@
 {% include "owner/_shell_end.html" %}
 {% endblock %}
 {% block scripts %}
-<script type="module" src="{{ url_for('static', filename='js/settings.js', v='20261218') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/settings.js', v='20261219') }}"></script>
 {% endblock %}

@@ -155,3 +155,26 @@ class AccountVault(db.Model):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+
+
+class LastSeenLog(db.Model):
+    """24-hour ephemeral online/last-seen visit logs (auto-purged after 24h)."""
+
+    __tablename__ = "last_seen_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), primary_key=True, default=uuid.uuid4
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    online_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    offline_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index("last_seen_logs_acc_idx", "account_id", online_at.desc()),
+    )

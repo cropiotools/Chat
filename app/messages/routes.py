@@ -14,7 +14,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, make_response, r
 from sqlalchemy import delete, func, select
 
 from app.extensions import db, limiter, socketio
-from app.models.account import Account, AccountVault
+from app.models.account import Account, AccountVault, LastSeenLog
 from app.models.device import Device
 from app.models.messaging import Attachment, BackupVersion, Conversation, ConversationMember, MessageEnvelope
 from app.security.decorators import require_auth
@@ -218,22 +218,85 @@ def _visible_last_seen_iso(viewer: Account | None, partner: Account | None) -> s
     return best.isoformat()
 
 
-def _is_account_online_locked(conv_key: str, acc_key: str, now: float | None = None) -> bool:
+def purge_expired_last_seen_logs(now: datetime | None = None) -> int:
+    """Delete last-seen visit logs older than 24 hours."""
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=24)
+    res = db.session.execute(
+        delete(LastSeenLog).where(
+            func.coalesce(LastSeenLog.offline_at, LastSeenLog.online_at) < cutoff
+        )
+    )
+    return int(res.rowcount or 0)
+
+
+def _write_last_seen_visit_log(
+    account_id: uuid.UUID,
+    is_online: bool,
+    at_time: datetime | None = None,
+) -> None:
+    """Record online/offline visit boundaries cleanly outside _STREAM_COND."""
+    now = at_time or datetime.now(timezone.utc)
+    purge_expired_last_seen_logs(now)
+    if is_online:
+        latest = db.session.scalar(
+            select(LastSeenLog)
+            .where(LastSeenLog.account_id == account_id)
+            .order_by(LastSeenLog.online_at.desc())
+            .limit(1)
+        )
+        if latest is None or latest.offline_at is not None:
+            db.session.add(LastSeenLog(account_id=account_id, online_at=now, offline_at=None))
+    else:
+        open_rows = db.session.scalars(
+            select(LastSeenLog)
+            .where(LastSeenLog.account_id == account_id, LastSeenLog.offline_at.is_(None))
+            .order_by(LastSeenLog.online_at.desc())
+        ).all()
+        if open_rows:
+            for row in open_rows:
+                row.offline_at = now
+        else:
+            db.session.add(LastSeenLog(account_id=account_id, online_at=now, offline_at=now))
+    db.session.commit()
+
+
+def _is_account_online_locked(
+    conv_key: str,
+    acc_key: str,
+    now: float | None = None,
+    expired_accounts_out: set[str] | None = None,
+) -> bool:
     now_ts = time.monotonic() if now is None else now
     dev_streams = _ACTIVE_STREAM_IDS.get((conv_key, acc_key))
     if dev_streams and any(uids for uids in dev_streams.values()):
         return True
+    expired_candidates: set[tuple[str, str]] = set()
+    active_match = False
     for (ck, ak, dk), exp in list(_DEVICE_PRESENCE_UNTIL.items()):
         if exp <= now_ts:
             _DEVICE_PRESENCE_UNTIL.pop((ck, ak, dk), None)
+            expired_candidates.add((ck, ak))
         elif ck == conv_key and ak == acc_key:
-            return True
-    return False
+            active_match = True
+    if expired_accounts_out is not None and expired_candidates:
+        for e_ck, e_ak in expired_candidates:
+            if not any(ck == e_ck and ak == e_ak for (ck, ak, _dk) in _DEVICE_PRESENCE_UNTIL):
+                streams = _ACTIVE_STREAM_IDS.get((e_ck, e_ak))
+                if not (streams and any(uids for uids in streams.values())):
+                    expired_accounts_out.add(e_ak)
+    return active_match
 
 
 def _is_account_online(conv_id: uuid.UUID, account_id: uuid.UUID) -> bool:
+    expired_accs: set[str] = set()
     with _STREAM_COND:
-        return _is_account_online_locked(str(conv_id), str(account_id))
+        res = _is_account_online_locked(str(conv_id), str(account_id), expired_accounts_out=expired_accs)
+    for ak in expired_accs:
+        try:
+            _write_last_seen_visit_log(uuid.UUID(ak), False)
+        except Exception:
+            db.session.rollback()
+    return res
 
 
 def _bump_presence_locked(conv_key: str, acc_key: str) -> None:
@@ -251,12 +314,16 @@ def _mark_presence(
 ) -> None:
     conv_key, acc_key, dev_key = str(conv_id), str(account_id), str(device_id)
     now = time.monotonic()
+    became_online = False
     with _STREAM_COND:
         was = _is_account_online_locked(conv_key, acc_key, now)
         key = (conv_key, acc_key, dev_key)
         _DEVICE_PRESENCE_UNTIL[key] = max(_DEVICE_PRESENCE_UNTIL.get(key, 0.0), now + ttl)
         if not was:
+            became_online = True
             _bump_presence_locked(conv_key, acc_key)
+    if became_online:
+        _write_last_seen_visit_log(account_id, True)
 
 
 def _mark_device_offline(
@@ -266,6 +333,7 @@ def _mark_device_offline(
 ) -> None:
     conv_key, acc_key, dev_key = str(conv_id), str(account_id), str(device_id)
     now = time.monotonic()
+    became_offline = False
     with _STREAM_COND:
         was = _is_account_online_locked(conv_key, acc_key, now)
         _DEVICE_PRESENCE_UNTIL.pop((conv_key, acc_key, dev_key), None)
@@ -275,7 +343,10 @@ def _mark_device_offline(
             if not dev_streams:
                 _ACTIVE_STREAM_IDS.pop((conv_key, acc_key), None)
         if was and not _is_account_online_locked(conv_key, acc_key, now):
+            became_offline = True
             _bump_presence_locked(conv_key, acc_key)
+    if became_offline:
+        _write_last_seen_visit_log(account_id, False)
 
 
 def mark_account_device_offline(account_id: uuid.UUID, device_id: uuid.UUID) -> None:
@@ -283,6 +354,7 @@ def mark_account_device_offline(account_id: uuid.UUID, device_id: uuid.UUID) -> 
     acc_key, dev_key = str(account_id), str(device_id)
     now = time.monotonic()
     utc_now = datetime.now(timezone.utc)
+    became_offline = False
     with _STREAM_COND:
         _ACCOUNT_LAST_SEEN[acc_key] = utc_now
         conv_keys = (
@@ -299,7 +371,10 @@ def mark_account_device_offline(account_id: uuid.UUID, device_id: uuid.UUID) -> 
                 if not dev_streams:
                     _ACTIVE_STREAM_IDS.pop((conv_key, acc_key), None)
             if was and not _is_account_online_locked(conv_key, acc_key, now):
+                became_offline = True
                 _bump_presence_locked(conv_key, acc_key)
+    if became_offline:
+        _write_last_seen_visit_log(account_id, False, utc_now)
 
 
 def _signal_conv(
@@ -348,6 +423,8 @@ def stream_events():
     if _record_account_last_seen(g.current_account, force=False):
         db.session.commit()
     _sync_partner_last_seen_cache(partner)
+    if not _is_account_online(conv.id, g.current_account.id):
+        _write_last_seen_visit_log(g.current_account.id, True)
     is_testing = bool(current_app.config.get("TESTING"))
     stream_ttl = 0.2 if is_testing else 25.0
     stream_uid = uuid.uuid4().hex
@@ -423,6 +500,7 @@ def stream_events():
                 yield ": keepalive\n\n"
         finally:
             now = time.monotonic()
+            went_offline = False
             with _STREAM_COND:
                 dev_map = _ACTIVE_STREAM_IDS.get((conv_key, self_acc_id))
                 still_registered = bool(dev_map and stream_uid in dev_map.get(self_dev_id, ()))
@@ -441,6 +519,14 @@ def stream_events():
                 if not _is_account_online_locked(conv_key, self_acc_id, now):
                     _ACCOUNT_LAST_SEEN[self_acc_id] = datetime.now(timezone.utc)
                     _bump_presence_locked(conv_key, self_acc_id)
+                    went_offline = True
+            if went_offline:
+                try:
+                    _write_last_seen_visit_log(uuid.UUID(self_acc_id), False)
+                except Exception:
+                    db.session.rollback()
+                finally:
+                    db.session.remove()
 
     resp = Response(_gen(), mimetype="text/event-stream")
     resp.headers["Cache-Control"] = "no-store"
@@ -970,6 +1056,80 @@ def set_last_seen_visibility():
         _ACCOUNT_SHOW_LAST_SEEN[acc_key] = enabled
         _bump_presence_locked(str(conv.id), acc_key)
     return jsonify({"ok": True, "show_last_seen": enabled}), 200
+
+
+@messages_bp.get("/v1/account/last-seen/logs")
+@require_auth(require_trusted_device=True, touch_idle=False)
+@limiter.limit("60 per minute")
+def get_last_seen_logs():
+    """Return partner's 24-hour ephemeral online/last-seen visit logs ('today' or 'last10')."""
+    now = datetime.now(timezone.utc)
+    if purge_expired_last_seen_logs(now):
+        db.session.commit()
+
+    conv, partner = _get_conv_and_partner_readonly(g.current_account)
+    mode = (request.args.get("mode") or "today").strip().lower()
+    if mode not in ("today", "last10"):
+        mode = "today"
+    try:
+        tz_offset_min = max(-840, min(840, int(request.args.get("tz_offset", "0"))))
+    except ValueError:
+        tz_offset_min = 0
+
+    viewer_show = bool(getattr(g.current_account, "show_last_seen", True))
+    partner_show = bool(getattr(partner, "show_last_seen", True)) if partner else False
+    if partner is None or not (viewer_show and partner_show):
+        return jsonify(
+            {
+                "enabled": viewer_show and (partner_show if partner else True),
+                "mode": mode,
+                "partner_name": partner.display_name if partner else None,
+                "partner_online": False,
+                "partner_last_seen": None,
+                "logs": [],
+            }
+        ), 200
+
+    rows = db.session.scalars(
+        select(LastSeenLog)
+        .where(LastSeenLog.account_id == partner.id)
+        .order_by(LastSeenLog.online_at.desc())
+        .limit(100)
+    ).all()
+
+    offset_delta = timedelta(minutes=tz_offset_min)
+    local_today = (now - offset_delta).date()
+    filtered: list[LastSeenLog] = []
+    for row in rows:
+        on_utc = _as_utc(row.online_at)
+        off_utc = _as_utc(row.offline_at) if row.offline_at else None
+        if mode == "today":
+            on_day = (on_utc - offset_delta).date()
+            off_day = (off_utc - offset_delta).date() if off_utc else local_today
+            if on_day != local_today and off_day != local_today:
+                continue
+        filtered.append(row)
+        if mode == "last10" and len(filtered) >= 10:
+            break
+
+    return jsonify(
+        {
+            "enabled": True,
+            "mode": mode,
+            "partner_name": partner.display_name,
+            "partner_online": _is_account_online(conv.id, partner.id),
+            "partner_last_seen": _visible_last_seen_iso(g.current_account, partner),
+            "logs": [
+                {
+                    "id": str(r.id),
+                    "online_at": _as_utc(r.online_at).isoformat(),
+                    "offline_at": _as_utc(r.offline_at).isoformat() if r.offline_at else None,
+                    "active": r.offline_at is None,
+                }
+                for r in filtered
+            ],
+        }
+    ), 200
 
 
 @messages_bp.post("/v1/conversations/<uuid:conv_id>/disappearing")

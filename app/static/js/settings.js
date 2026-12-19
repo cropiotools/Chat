@@ -7,6 +7,11 @@ const blurToggle = document.getElementById("set-blur");
 const titleToggle = document.getElementById("set-title");
 const hideNamesToggle = document.getElementById("set-hidenames");
 const lastSeenToggle = document.getElementById("set-last-seen");
+const logsBox = document.getElementById("last-seen-logs-box");
+const logsFilter = document.getElementById("last-seen-filter");
+const logsRefreshBtn = document.getElementById("last-seen-refresh-btn");
+const logsStatusEl = document.getElementById("last-seen-logs-status");
+const logsListEl = document.getElementById("last-seen-logs-list");
 const notifToggle = document.getElementById("set-notif");
 const notifSoundToggle = document.getElementById("set-notifsound");
 const autopreviewToggle = document.getElementById("set-autopreview");
@@ -83,11 +88,108 @@ lastSeenToggle?.addEventListener("change", async () => {
         ? "Last seen sharing enabled."
         : "Last seen sharing disabled.";
     }
+    if (logsBox?.open) {
+      await loadLastSeenLogs();
+    }
   } catch (_e) {
     lastSeenToggle.checked = !nextVal;
     if (statusSlot) statusSlot.textContent = "Could not update last seen visibility.";
   }
 });
+
+function fmtLogTime(isoStr) {
+  try {
+    return new Date(isoStr).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  } catch (_e) {
+    return "";
+  }
+}
+
+function fmtDurationBrief(startIso, endIso) {
+  const s = new Date(startIso).getTime();
+  const e = new Date(endIso).getTime();
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return "";
+  const mins = Math.floor((e - s) / 60000);
+  if (mins < 1) return "< 1m";
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+async function loadLastSeenLogs() {
+  if (!logsListEl || !logsStatusEl) return;
+  const mode = logsFilter?.value || "today";
+  const tzOffset = new Date().getTimezoneOffset();
+  if (!logsListEl.children.length) {
+    logsStatusEl.textContent = "Loading last seen logs...";
+  }
+  try {
+    const r = await fetch(`/v1/account/last-seen/logs?mode=${encodeURIComponent(mode)}&tz_offset=${tzOffset}`, {
+      cache: "no-store",
+    });
+    if (!r.ok) {
+      logsStatusEl.textContent = "Could not load last seen logs.";
+      logsListEl.textContent = "";
+      return;
+    }
+    const data = await r.json();
+    logsListEl.textContent = "";
+    if (!data.enabled) {
+      logsStatusEl.textContent = "Turn on Share last seen above to view partner activity logs.";
+      return;
+    }
+    const who = data.partner_name || "Partner";
+    const rows = Array.isArray(data.logs) ? data.logs : [];
+    const liveHint = data.partner_online ? "Online now" : "Offline";
+    logsStatusEl.textContent = `${who} · ${liveHint} · Auto-deletes after 24 hours`;
+    if (rows.length === 0) {
+      const emptyLi = document.createElement("li");
+      emptyLi.className = "logslist__empty";
+      emptyLi.textContent = mode === "today"
+        ? "No last seen entries recorded today yet."
+        : "No last seen entries recorded in the last 24 hours.";
+      logsListEl.appendChild(emptyLi);
+      return;
+    }
+    for (const item of rows) {
+      const li = document.createElement("li");
+      li.className = `logslist__row${item.active ? " is-active" : ""}`;
+      const dot = document.createElement("span");
+      dot.className = "logslist__dot";
+      dot.setAttribute("aria-hidden", "true");
+      const textWrap = document.createElement("div");
+      textWrap.className = "logslist__text";
+      const mainLine = document.createElement("span");
+      mainLine.className = "logslist__main";
+      const subLine = document.createElement("span");
+      subLine.className = "logslist__sub";
+      const onTime = fmtLogTime(item.online_at);
+      if (item.active || !item.offline_at) {
+        mainLine.textContent = "Online now";
+        subLine.textContent = `Came online at ${onTime}`;
+      } else {
+        const offTime = fmtLogTime(item.offline_at);
+        const dur = fmtDurationBrief(item.online_at, item.offline_at);
+        mainLine.textContent = `Last seen ${offTime}`;
+        subLine.textContent = `Online ${onTime} – ${offTime}${dur ? ` (${dur})` : ""}`;
+      }
+      textWrap.append(mainLine, subLine);
+      li.append(dot, textWrap);
+      logsListEl.appendChild(li);
+    }
+  } catch (_e) {
+    logsStatusEl.textContent = "Could not load last seen logs.";
+  }
+}
+
+logsBox?.addEventListener("toggle", () => {
+  if (logsBox.open) loadLastSeenLogs();
+});
+logsFilter?.addEventListener("change", () => {
+  if (logsBox?.open) loadLastSeenLogs();
+});
+logsRefreshBtn?.addEventListener("click", () => loadLastSeenLogs());
 saveAliasesBtn?.addEventListener("click", async () => {
   const selfAlias = (selfAliasInput?.value || "").trim().slice(0, 32);
   const partnerAlias = (partnerAliasInput?.value || "").trim().slice(0, 32);

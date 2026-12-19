@@ -85,6 +85,7 @@ def register_cli(app: Flask) -> None:
     def purge_expired_command() -> None:
         """Delete expired message ciphertext, expired 3-day media, and old revoked sessions."""
         from app.attachments.routes import purge_expired_attachments
+        from app.messages.routes import purge_expired_last_seen_logs
 
         now = datetime.now(timezone.utc)
         env_res = db.session.execute(
@@ -94,6 +95,7 @@ def register_cli(app: Flask) -> None:
             )
         )
         att_deleted = purge_expired_attachments()
+        ls_deleted = purge_expired_last_seen_logs(now)
         sess_res = db.session.execute(
             delete(Session).where(
                 (Session.absolute_expires_at <= now)
@@ -106,10 +108,11 @@ def register_cli(app: Flask) -> None:
             meta={
                 "envelopes_deleted": env_res.rowcount or 0,
                 "attachments_deleted": att_deleted,
+                "last_seen_logs_deleted": ls_deleted,
                 "sessions_deleted": sess_res.rowcount or 0,
             },
         )
         db.session.commit()
         click.echo(
-            f"Purged envelopes={env_res.rowcount or 0}, attachments={att_deleted}, sessions={sess_res.rowcount or 0}"
+            f"Purged envelopes={env_res.rowcount or 0}, attachments={att_deleted}, last_seen_logs={ls_deleted}, sessions={sess_res.rowcount or 0}"
         )

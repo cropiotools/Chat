@@ -695,3 +695,39 @@ def test_delivery_read_watermarks_and_online_presence(app):
     assert on_ls.status_code == 200 and on_ls.get_json()["show_last_seen"] is True
     assert oc.get("/v1/messages?cursor=0", base_url="https://localhost:5000").get_json()["partner_last_seen"] is not None
 
+    # Last seen logs endpoint supports 'today' and 'last10' and auto-deletes entries older than 24h.
+    from app.models.account import LastSeenLog
+
+    today_logs = oc.get("/v1/account/last-seen/logs?mode=today", base_url="https://localhost:5000")
+    assert today_logs.status_code == 200
+    assert today_logs.get_json()["enabled"] is True
+    assert len(today_logs.get_json()["logs"]) >= 1
+
+    now_utc = datetime.now(timezone.utc)
+    partner_id = uuid.UUID(
+        oc.get("/v1/conversations/current", base_url="https://localhost:5000").get_json()["partner"]["id"]
+    )
+    # Insert 12 recent entries + 2 entries older than 24h.
+    for i in range(12):
+        db.session.add(
+            LastSeenLog(
+                account_id=partner_id,
+                online_at=now_utc - timedelta(minutes=20 + i),
+                offline_at=now_utc - timedelta(minutes=19 + i),
+            )
+        )
+    db.session.add(
+        LastSeenLog(
+            account_id=partner_id,
+            online_at=now_utc - timedelta(hours=26),
+            offline_at=now_utc - timedelta(hours=25),
+        )
+    )
+    db.session.commit()
+
+    last10_r = oc.get("/v1/account/last-seen/logs?mode=last10", base_url="https://localhost:5000")
+    assert last10_r.status_code == 200
+    assert len(last10_r.get_json()["logs"]) == 10
+    stale_count = db.session.query(LastSeenLog).filter(LastSeenLog.online_at < now_utc - timedelta(hours=24)).count()
+    assert stale_count == 0
+

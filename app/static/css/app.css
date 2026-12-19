@@ -394,6 +394,22 @@ img, svg { display: inline-block; vertical-align: middle; }
 .note > span, .note__body { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .panicguide { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--fs-13); line-height: 1.45; }
 .panicguide b { color: var(--text); font-weight: 600; }
+.logsbox { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface-2); padding: 10px 14px; }
+.logsbox__summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; min-height: 36px; }
+.logsbox__summary::-webkit-details-marker { display: none; }
+.logsbox__chev { color: var(--muted); transition: transform .15s ease; font-size: 14px; }
+.logsbox[open] .logsbox__chev { transform: rotate(180deg); }
+.logsbox__body { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); margin-top: 10px; }
+.logsbox__controls { display: flex; align-items: center; gap: 8px; }
+.logsbox__controls .select { flex: 1 1 auto; min-width: 0; }
+.logslist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+.logslist__row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+.logslist__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-top: 6px; flex: none; }
+.logslist__row.is-active .logslist__dot { background: var(--success); }
+.logslist__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.logslist__main { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.logslist__sub { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
+.logslist__empty { font-size: var(--fs-13); color: var(--muted); padding: 6px 2px; }
 .note .icon { margin-top: 1px; }
 .note--ok .icon     { color: var(--success); }
 .note--warn .icon   { color: var(--warning); }
