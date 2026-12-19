@@ -15,6 +15,7 @@ from app.security.errors import uniform_404
 from app.security.session_auth import (
     derive_session_csrf_token,
     has_fresh_step_up,
+    is_within_rotation_grace,
     load_active_session,
     rotate_server_session,
     set_session_cookie,
@@ -32,6 +33,7 @@ def require_auth(
     require_step_up: bool = False,
     touch_idle: bool = True,
     allow_locked: bool = False,
+    allow_rotate: bool = True,
 ) -> Callable:
     """Enforce entry gate, server session, approved account, device trust, CSRF, and step-up."""
 
@@ -74,7 +76,7 @@ def require_auth(
 
             new_raw_sid = None
             new_raw_csrf = None
-            if needs_rotation:
+            if needs_rotation and allow_rotate:
                 new_raw_sid, new_raw_csrf, sess = rotate_server_session(
                     sess, touch_idle=touch_idle
                 )
@@ -85,14 +87,17 @@ def require_auth(
             g.current_session = sess
             g.current_account = account
             g.current_device = device
-            g.csrf_token = new_raw_csrf or derive_session_csrf_token(sess.id_hash)
+            current_csrf = new_raw_csrf or derive_session_csrf_token(sess.id_hash)
+            g.csrf_token = current_csrf
+            within_grace = False if new_raw_sid is not None else is_within_rotation_grace(sess)
 
             result = fn(*args, **kwargs)
             resp = make_response(result)
             if new_raw_sid is not None:
                 set_session_cookie(resp, new_raw_sid)
-                if new_raw_csrf is not None:
-                    resp.headers["X-Rotated-CSRF"] = new_raw_csrf
+                resp.headers["X-Rotated-CSRF"] = current_csrf
+            elif within_grace:
+                resp.headers.setdefault("X-Rotated-CSRF", current_csrf)
             return resp
 
         return wrapper

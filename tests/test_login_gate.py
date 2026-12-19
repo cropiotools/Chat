@@ -583,3 +583,100 @@ def test_server_session_lock_blocks_routes_until_unlock(app):
     _step_up(client, csrf, pk)
     assert client.get("/v1/auth/session", base_url="https://localhost:5000").get_json()["locked"] is False
     assert client.get("/chat", base_url="https://localhost:5000").status_code == 200
+
+
+def test_csrf_grace_and_stream_no_desync_on_rotation(app):
+    """SSE stream must not rotate sessions, and rotated sessions accept old CSRF during grace."""
+    app.config["ALLOWED_ORIGINS"] = ("https://localhost:5000",)
+    app.config["WEBAUTHN_ORIGIN"] = "https://localhost:5000"
+    app.config["WEBAUTHN_RP_ID"] = "localhost"
+
+    runner = app.test_cli_runner()
+    res = runner.invoke(args=["create-owner", "--name", "Tara"])
+    assert res.exit_code == 0
+    token = _extract_bootstrap_token(res.output)
+
+    client = app.test_client()
+    pk = VirtualPasskey()
+    sk = SigningKey.generate()
+    login_r = _enroll_and_login(
+        client,
+        display_name="Tara",
+        enrollment_token=token,
+        passkey=pk,
+        device_sk=sk,
+        identity_pub=b"tara-id-pub-key",
+    )
+    old_csrf = login_r.get_json()["csrf_token"]
+    setup_r = client.post(
+        "/v1/devices/first",
+        headers={"X-CSRF-Token": old_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert setup_r.status_code == 200
+
+    # Age session past SESSION_ROTATE_MINUTES (15m) while keeping last_seen fresh.
+    with app.app_context():
+        now = datetime.now(timezone.utc)
+        sess = Session.query.order_by(Session.created_at.desc()).first()
+        assert sess is not None
+        old_sid = sess.id_hash
+        sess.created_at = now - timedelta(minutes=16)
+        sess.last_seen_at = now
+        db.session.commit()
+
+    # 1. /v1/stream uses allow_rotate=False so EventSource never silently rotates cookies.
+    stream_r = client.get("/v1/stream", base_url="https://localhost:5000", buffered=False)
+    try:
+        assert stream_r.status_code == 200
+        assert "__Host-sid=" not in stream_r.headers.get("Set-Cookie", "")
+        assert "X-Rotated-CSRF" not in stream_r.headers
+    finally:
+        stream_r.close()
+
+    with app.app_context():
+        assert db.session.get(Session, old_sid).revoked_at is None
+        assert Session.query.filter_by(rotated_from=old_sid).first() is None
+
+    # 2. Normal API request triggers rotation and returns X-Rotated-CSRF.
+    rot_r = client.get("/v1/auth/session", base_url="https://localhost:5000")
+    assert rot_r.status_code == 200
+    assert "__Host-sid=" in rot_r.headers.get("Set-Cookie", "")
+    new_csrf = rot_r.headers.get("X-Rotated-CSRF")
+    assert new_csrf and new_csrf != old_csrf
+    assert rot_r.get_json()["csrf_token"] == new_csrf
+
+    # 3. Within grace window, an in-flight POST with the old CSRF still succeeds and emits X-Rotated-CSRF.
+    grace_r = client.post(
+        "/v1/account/last-seen",
+        json={"show_last_seen": True},
+        headers={"X-CSRF-Token": old_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert grace_r.status_code == 200
+    assert grace_r.headers.get("X-Rotated-CSRF") == new_csrf
+
+    # 4. After grace window expires, old CSRF is strictly rejected (403) while new CSRF passes (200).
+    with app.app_context():
+        now = datetime.now(timezone.utc)
+        active_sess = Session.query.filter_by(rotated_from=old_sid, revoked_at=None).first()
+        assert active_sess is not None
+        active_sess.created_at = now - timedelta(seconds=45)
+        active_sess.last_seen_at = now
+        db.session.commit()
+
+    expired_r = client.post(
+        "/v1/account/last-seen",
+        json={"show_last_seen": True},
+        headers={"X-CSRF-Token": old_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert expired_r.status_code == 403
+
+    ok_r = client.post(
+        "/v1/account/last-seen",
+        json={"show_last_seen": True},
+        headers={"X-CSRF-Token": new_csrf, "Origin": "https://localhost:5000"},
+        base_url="https://localhost:5000",
+    )
+    assert ok_r.status_code == 200

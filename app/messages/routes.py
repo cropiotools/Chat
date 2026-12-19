@@ -413,7 +413,7 @@ def signal_call_event(conv_id: uuid.UUID, actor_account_id: uuid.UUID, call_id: 
 
 
 @messages_bp.get("/v1/stream")
-@require_auth(require_trusted_device=True, touch_idle=False)
+@require_auth(require_trusted_device=True, touch_idle=False, allow_rotate=False)
 def stream_events():
     """Real-time content-free SSE wakeup stream for messages, typing, receipts, and presence."""
     conv, partner = _get_conv_and_partner_readonly(g.current_account)

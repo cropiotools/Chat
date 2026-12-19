@@ -1,6 +1,6 @@
 // Settings page (S15): discreet mode, theme, idle lock timeout, and disappearing messages.
 
-import { loadPrefs, savePrefs } from "./session_ui.js?v=20261214e";
+import { csrfFetch, loadPrefs, savePrefs } from "./session_ui.js?v=20261219b";
 
 const hideToggle = document.getElementById("set-hide");
 const blurToggle = document.getElementById("set-blur");
@@ -72,12 +72,11 @@ blurToggle?.addEventListener("change", () => savePrefs({ discreetBlur: blurToggl
 titleToggle?.addEventListener("change", () => savePrefs({ neutralTitle: titleToggle.checked }));
 hideNamesToggle?.addEventListener("change", () => savePrefs({ hideNames: hideNamesToggle.checked }));
 lastSeenToggle?.addEventListener("change", async () => {
-  const csrf = shell ? shell.dataset.csrf || "" : "";
   const nextVal = Boolean(lastSeenToggle.checked);
   try {
-    const r = await fetch("/v1/account/last-seen", {
+    const r = await csrfFetch("/v1/account/last-seen", {
       method: "POST",
-      headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ show_last_seen: nextVal }),
     });
     if (!r.ok) {
@@ -221,11 +220,10 @@ enableNotifBtn?.addEventListener("click", async () => {
 lockSelect?.addEventListener("change", () => savePrefs({ idleMinutes: Number(lockSelect.value) }));
 
 disappearSelect?.addEventListener("change", async () => {
-  const csrf = shell ? shell.dataset.csrf || "" : "";
   const convId = disappearSelect.dataset.conversationId;
-  const r = await fetch(`/v1/conversations/${convId}/disappearing`, {
+  const r = await csrfFetch(`/v1/conversations/${convId}/disappearing`, {
     method: "POST",
-    headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ disappear_after_seconds: Number(disappearSelect.value) }),
   });
   if (statusSlot) {

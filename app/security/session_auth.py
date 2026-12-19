@@ -197,6 +197,14 @@ def revoke_session(sess: Session, reason: str) -> None:
         sess.revoke_reason = reason
 
 
+def is_within_rotation_grace(sess: Session) -> bool:
+    """Return True while a newly rotated session is within the concurrent-request grace window."""
+    if sess.rotated_from is None:
+        return False
+    grace = int(current_app.config.get("SESSION_ROTATE_GRACE_SECONDS", 30))
+    return (utcnow() - _as_utc(sess.created_at)) <= timedelta(seconds=grace)
+
+
 def verify_csrf_and_origin(sess: Session) -> bool:
     """Require valid Origin and constant-time X-CSRF-Token on state changes."""
     allowed = tuple(current_app.config.get("ALLOWED_ORIGINS") or ())
@@ -208,7 +216,17 @@ def verify_csrf_and_origin(sess: Session) -> bool:
     csrf_header = request.headers.get("X-CSRF-Token")
     if not csrf_header:
         return False
-    return hmac.compare_digest(hash_secret(csrf_header), sess.csrf_secret_hash)
+    provided_hash = hash_secret(csrf_header)
+    if hmac.compare_digest(provided_hash, sess.csrf_secret_hash):
+        return True
+    # Accept the immediately previous CSRF token during the 30s rotation grace window.
+    if is_within_rotation_grace(sess):
+        old_sess = db.session.get(Session, sess.rotated_from)
+        if old_sess is not None and hmac.compare_digest(
+            provided_hash, old_sess.csrf_secret_hash
+        ):
+            return True
+    return False
 
 
 def set_session_cookie(response: Response, raw_sid: str) -> None:

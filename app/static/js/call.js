@@ -7,7 +7,12 @@ import {
   signCallData,
   verifyPeerCallSignature,
 } from "./crypto.js";
-import { loadPrefs, resolveDisplayName } from "./session_ui.js?v=20261214e";
+import {
+  csrfFetch,
+  loadPrefs,
+  resolveDisplayName,
+  syncCsrfFromResponse,
+} from "./session_ui.js?v=20261219b";
 
 const shell = document.querySelector(".shell");
 const audioCallBtn = document.getElementById("call-audio-btn");
@@ -222,8 +227,7 @@ function getCsrf() {
 }
 
 function syncRotatedCsrf(resp) {
-  const rot = resp?.headers?.get("X-Rotated-CSRF");
-  if (rot && shell) shell.dataset.csrf = rot;
+  syncCsrfFromResponse(resp);
 }
 
 function setStatusNote(msg, loading = false) {
@@ -555,15 +559,14 @@ function cleanupCallState() {
 }
 
 async function callApi(url, method = "POST", bodyObj = null, keepalive = false) {
-  const headers = { "X-CSRF-Token": getCsrf() };
+  const headers = {};
   if (bodyObj !== null) headers["Content-Type"] = "application/json";
-  const resp = await fetch(url, {
+  const resp = await csrfFetch(url, {
     method,
     keepalive: Boolean(keepalive),
     headers,
     body: bodyObj !== null ? JSON.stringify(bodyObj) : undefined,
   });
-  syncRotatedCsrf(resp);
   if (resp.status === 404) {
     cleanupCallState();
     return null;

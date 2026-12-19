@@ -21,7 +21,12 @@ import {
   toB64u,
   verifyDeviceListSignature,
 } from "./crypto.js";
-import { loadPrefs, resolveDisplayName } from "./session_ui.js?v=20261214e";
+import {
+  csrfFetch,
+  loadPrefs,
+  resolveDisplayName,
+  syncCsrfFromResponse,
+} from "./session_ui.js?v=20261219b";
 
 const shell = document.querySelector(".shell");
 const threadEl = document.getElementById("chat-thread");
@@ -588,9 +593,9 @@ function updateTypingBanner(isTyping) {
 async function sendTypingSignal(isTyping) {
   if (!convState) return;
   try {
-    await fetch("/v1/typing", {
+    await csrfFetch("/v1/typing", {
       method: "POST",
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         conversation_id: convState.conversation_id,
         typing: Boolean(isTyping),
@@ -697,9 +702,9 @@ async function deleteSelectedMessages(forEveryone = false) {
 
   if (!forEveryone || !allMine) return;
   try {
-    await fetch("/v1/messages/delete", {
+    await csrfFetch("/v1/messages/delete", {
       method: "POST",
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         conversation_id: convState.conversation_id,
         idempotency_keys: keys,
@@ -721,8 +726,7 @@ function getCsrf() {
 }
 
 function syncRotatedCsrf(resp) {
-  const next = resp?.headers?.get?.("X-Rotated-CSRF");
-  if (shell && next) shell.dataset.csrf = next;
+  syncCsrfFromResponse(resp);
 }
 
 function showBanner(text, kind = "warn", opts = null) {
@@ -1538,9 +1542,9 @@ async function maybeSendReadReceipt() {
   const targetSeq = lastCursor;
   readReceiptInFlight = true;
   try {
-    const resp = await fetch("/v1/receipts", {
+    const resp = await csrfFetch("/v1/receipts", {
       method: "POST",
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         conversation_id: convState.conversation_id,
         kind: "read",
@@ -1560,10 +1564,10 @@ async function maybeSendReadReceipt() {
 
 function sendPresenceState(online) {
   try {
-    fetch("/v1/presence", {
+    csrfFetch("/v1/presence", {
       method: "POST",
       keepalive: !online,
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ online: Boolean(online) }),
     }).catch(() => null);
   } catch (_err) {
@@ -2313,9 +2317,9 @@ function scheduleVaultBackupSync(allowEmpty = false) {
       );
       if (items.length === 0 && !allowEmpty) return;
       const { encryptedBlobB64, ciphertextDigestB64 } = await encryptWithLocalKey(items);
-      await fetch("/v1/backups", {
+      await csrfFetch("/v1/backups", {
         method: "POST",
-        headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kind: "vault",
           encrypted_blob: encryptedBlobB64,
@@ -2394,9 +2398,9 @@ async function clearChatScope(scope) {
       updateEmptyState();
     }
 
-    const resp = await fetch("/v1/messages/clear", {
+    const resp = await csrfFetch("/v1/messages/clear", {
       method: "POST",
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         conversation_id: convState.conversation_id,
         scope,
@@ -2447,9 +2451,9 @@ async function syncHistoryToOwnDevices(refreshConv = false) {
           idempotencyKey: batchKey,
           payloadObj: { v: 1, type: "history_sync", items: batch },
         });
-        const resp = await fetch("/v1/messages", {
+        const resp = await csrfFetch("/v1/messages", {
           method: "POST",
-          headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             conversation_id: convState.conversation_id,
             idempotency_key: batchKey,
@@ -2666,9 +2670,9 @@ export async function sendEncryptedPayload(payloadObj, idempotencyKeyOverride = 
         return { recipient_device_id: dev.device_id, ciphertext: ct };
       })
     );
-    return fetch("/v1/messages", {
+    return csrfFetch("/v1/messages", {
       method: "POST",
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         conversation_id: convState.conversation_id,
         idempotency_key: idempotencyKey,
@@ -3338,9 +3342,9 @@ attachInput?.addEventListener("change", async () => {
       new TextEncoder().encode(JSON.stringify({ v: 1, chunks: numChunks }))
     );
     setBothProgress(8, `Initializing (${sizeHint})...`);
-    const initResp = await fetch("/v1/attachments/init", {
+    const initResp = await csrfFetch("/v1/attachments/init", {
       method: "POST",
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         conversation_id: convState.conversation_id,
         encrypted_manifest: manifestB64,
@@ -3378,9 +3382,9 @@ attachInput?.addEventListener("change", async () => {
         idx === numChunks - 1,
         slice
       );
-      const upResp = await fetch(`/v1/attachments/${initBody.attachment_id}/chunk`, {
+      const upResp = await csrfFetch(`/v1/attachments/${initBody.attachment_id}/chunk`, {
         method: "PUT",
-        headers: { "X-CSRF-Token": getCsrf(), "X-Chunk-Index": String(idx) },
+        headers: { "X-Chunk-Index": String(idx) },
         body: frame,
       });
       syncRotatedCsrf(upResp);
@@ -3399,9 +3403,9 @@ attachInput?.addEventListener("change", async () => {
       return;
     }
     setBothProgress(95, "Finalizing encrypted file...");
-    const compResp = await fetch("/v1/attachments/complete", {
+    const compResp = await csrfFetch("/v1/attachments/complete", {
       method: "POST",
-      headers: { "X-CSRF-Token": getCsrf(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ upload_token: initBody.upload_token }),
     });
     syncRotatedCsrf(compResp);

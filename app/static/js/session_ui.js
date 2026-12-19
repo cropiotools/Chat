@@ -3,6 +3,83 @@
 import { idbGet, idbSet } from "./crypto.js";
 
 const channel = "BroadcastChannel" in window ? new BroadcastChannel("duet-session") : null;
+let inflightCsrfRefresh = null;
+
+export function syncCsrfToken(token) {
+  const next = String(token || "").trim();
+  if (!next) return "";
+  const shell = document.querySelector(".shell");
+  if (shell && shell.dataset.csrf !== next) {
+    shell.dataset.csrf = next;
+    if (channel) channel.postMessage({ type: "csrf", csrf: next });
+  }
+  return next;
+}
+
+export function syncCsrfFromResponse(resp) {
+  const rot = resp?.headers?.get?.("X-Rotated-CSRF");
+  if (rot) syncCsrfToken(rot);
+}
+
+export async function refreshSessionCsrf() {
+  if (!inflightCsrfRefresh) {
+    inflightCsrfRefresh = (async () => {
+      try {
+        const r = await fetch("/v1/auth/session", { cache: "no-store" });
+        if (r.status === 404) {
+          window.location.replace("/signin?state=expired");
+          return "";
+        }
+        if (!r.ok) return "";
+        const body = await r.json().catch(() => ({}));
+        if (body.locked) {
+          window.location.replace("/lock");
+          return "";
+        }
+        const rot = r.headers.get("X-Rotated-CSRF");
+        return syncCsrfToken(rot || body.csrf_token || "");
+      } catch (_e) {
+        return "";
+      } finally {
+        inflightCsrfRefresh = null;
+      }
+    })();
+  }
+  return inflightCsrfRefresh;
+}
+
+export async function csrfFetch(url, options = {}) {
+  const shell = document.querySelector(".shell");
+  const buildHeaders = (csrf) => ({
+    ...(options.headers || {}),
+    "X-CSRF-Token": csrf,
+  });
+  let resp = await fetch(url, {
+    ...options,
+    headers: buildHeaders(shell?.dataset?.csrf || ""),
+  });
+  syncCsrfFromResponse(resp);
+  if (resp.status === 403 && !options._csrfRetried && !options.keepalive) {
+    const err = await resp.clone().json().catch(() => ({}));
+    if (
+      err &&
+      !err.step_up_required &&
+      !err.locked &&
+      String(err.error || "").toLowerCase().includes("csrf")
+    ) {
+      const fresh = await refreshSessionCsrf();
+      if (fresh) {
+        resp = await fetch(url, {
+          ...options,
+          _csrfRetried: true,
+          headers: buildHeaders(fresh),
+        });
+        syncCsrfFromResponse(resp);
+      }
+    }
+  }
+  return resp;
+}
 
 export async function loadPrefs() {
   const saved = (await idbGet("prefs", "settings")) || {};
@@ -144,6 +221,10 @@ async function initSessionUI() {
       if (ev.data?.type === "panic") window.location.replace("/panic");
       if (ev.data?.type === "logout") window.location.replace("/signin");
       if (ev.data?.type === "prefs") applyPrefs(await loadPrefs());
+      if (ev.data?.type === "csrf" && ev.data.csrf) {
+        const shell = document.querySelector(".shell");
+        if (shell) shell.dataset.csrf = ev.data.csrf;
+      }
     };
   }
 
@@ -279,10 +360,8 @@ async function initSessionUI() {
         return;
       }
       idleDeadlineMs = new Date(body.idle_expires_at).getTime();
-      const shell = document.querySelector(".shell");
-      if (shell && body.csrf_token) shell.dataset.csrf = body.csrf_token;
       const rotCsrf = r.headers.get("X-Rotated-CSRF");
-      if (shell && rotCsrf) shell.dataset.csrf = rotCsrf;
+      syncCsrfToken(rotCsrf || body.csrf_token || "");
     } catch (_e) {
       // Offline handled by chat UI banner.
     }
