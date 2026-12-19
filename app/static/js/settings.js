@@ -185,6 +185,9 @@ async function loadLastSeenLogs() {
 logsBox?.addEventListener("toggle", () => {
   if (logsBox.open) loadLastSeenLogs();
 });
+window.addEventListener("focus", () => {
+  if (logsBox?.open) loadLastSeenLogs();
+});
 logsFilter?.addEventListener("change", () => {
   if (logsBox?.open) loadLastSeenLogs();
 });

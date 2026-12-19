@@ -731,3 +731,42 @@ def test_delivery_read_watermarks_and_online_presence(app):
     stale_count = db.session.query(LastSeenLog).filter(LastSeenLog.online_at < now_utc - timedelta(hours=24)).count()
     assert stale_count == 0
 
+    # Regression: orphaned open LastSeenLog row (e.g. after server restart) heals on fetch and never blocks new logs.
+    from app.messages import routes as msg_routes
+    from app.models import Account
+
+    orphan_on = now_utc - timedelta(minutes=2)
+    orphan_row = LastSeenLog(account_id=partner_id, online_at=orphan_on, offline_at=None)
+    db.session.add(orphan_row)
+    db.session.flush()
+    orphan_id = str(orphan_row.id)
+    db.session.commit()
+
+    healed_r = oc.get("/v1/account/last-seen/logs?mode=last10", base_url="https://localhost:5000")
+    assert healed_r.status_code == 200
+    healed_body = healed_r.get_json()
+    assert healed_body["partner_online"] is False
+    healed_match = next(x for x in healed_body["logs"] if x["id"] == orphan_id)
+    assert healed_match["active"] is False and healed_match["offline_at"] is not None
+
+    # Simulating server restart leaving an open row while partner later reconnects: old orphan closes cleanly & new visit row is created.
+    db.session.expire_all()
+    partner_acc = db.session.get(Account, partner_id)
+    prev_seen = now_utc - timedelta(seconds=10)
+    partner_acc.last_seen_at = prev_seen
+    orphan_two = LastSeenLog(account_id=partner_id, online_at=now_utc - timedelta(seconds=30), offline_at=None)
+    db.session.add(orphan_two)
+    db.session.flush()
+    orphan_two_id = orphan_two.id
+    db.session.commit()
+
+    fake_dev_id = uuid.uuid4()
+    msg_routes._mark_presence(uuid.UUID(conv_id), partner_id, fake_dev_id)
+    db.session.expire_all()
+    refreshed_orphan_two = db.session.get(LastSeenLog, orphan_two_id)
+    assert refreshed_orphan_two.offline_at is not None
+    open_after = LastSeenLog.query.filter_by(account_id=partner_id, offline_at=None).all()
+    assert len(open_after) == 1
+    assert open_after[0].id != orphan_two_id
+    msg_routes._mark_device_offline(uuid.UUID(conv_id), partner_id, fake_dev_id)
+
